@@ -47,7 +47,7 @@ class GmailMailPort implements MailPort
         });
     }
 
-    /** Sender wali hi Google service account (domain-wide delegation). Ho to OAuth "Connect" ki zarurat nahi. */
+    /** Sender wali hi Google service account (domain-wide delegation, wahi scopes: gmail.modify + gmail.send). Ho to OAuth "Connect" ki zarurat nahi. Code sirf padhta aur bhejta hai. */
     public static function serviceAccount(): ?array
     {
         $f = config('sales.google_sa_json');
@@ -61,7 +61,7 @@ class GmailMailPort implements MailPort
         $b64 = fn ($x) => rtrim(strtr(base64_encode($x), '+/', '-_'), '=');
         $now = time();
         $head = $b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
-        $claim = $b64(json_encode(['iss' => $sa['client_email'], 'scope' => 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send',
+        $claim = $b64(json_encode(['iss' => $sa['client_email'], 'scope' => 'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send',
             'aud' => $sa['token_uri'] ?? 'https://oauth2.googleapis.com/token', 'iat' => $now, 'exp' => $now + 3600, 'sub' => $mailbox]));
         if (! openssl_sign("$head.$claim", $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) throw new RuntimeException('Service account key se sign nahi hua');
         $r = Http::asForm()->timeout(30)->post($sa['token_uri'] ?? 'https://oauth2.googleapis.com/token', [
