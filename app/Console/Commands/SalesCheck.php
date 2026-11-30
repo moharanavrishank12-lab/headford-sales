@@ -23,7 +23,7 @@ class SalesCheck extends Command
         $later = fn ($c, $m) => $live ? $ok($c, $m) : $this->line(($c ? '  OK   ' : '  BAAD ').$m.($c ? '' : ' - sirf live mode mein chahiye'));
         $ok(config('sales.mode') === 'test' || config('sales.mode') === 'live', 'Mode: '.config('sales.mode'));
         $ok(strlen((string) config('sales.dashboard_password')) >= 10, 'Dashboard password (10+ akshar)');
-        $ok(str_starts_with((string) config('sales.claude_key'), 'sk-ant-api'), 'Claude API key (sk-ant-api...)');
+        $ok(strlen(trim((string) config('sales.claude_key'))) > 20, 'Claude API key daali hui');
         if (config('sales.claude_key')) {
             $r = Http::withHeaders(['x-api-key' => config('sales.claude_key'), 'anthropic-version' => '2023-06-01'])->timeout(60)
                 ->post('https://api.anthropic.com/v1/messages', ['model' => config('sales.claude_model'), 'max_tokens' => 10, 'messages' => [['role' => 'user', 'content' => 'Say OK']]]);
