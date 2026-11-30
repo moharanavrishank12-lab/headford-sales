@@ -1,0 +1,7 @@
+@extends('layout')
+@section('body')
+<div class="card"><h2>Test inbox (nakli - kuch bahar nahi gaya)</h2>
+@forelse($mails as $m)<div class="mail {{ $m->folder === 'sent' ? 'out' : '' }}"><span class="mute">{{ $m->folder === 'sent' ? 'BHEJA' : 'AAYA' }} · {{ $m->from }} → {{ $m->to }}{{ $m->bcc ? ' (bcc '.$m->bcc.')' : '' }} · {{ $m->created_at->diffForHumans() }}</span><br><b>{{ $m->subject }}</b>
+<div class="preview" style="margin-top:6px">{!! \App\Services\Text::safeHtml($m->html ?: nl2br(e($m->text))) !!}</div></div>
+@empty<p class="mute">Khaali.</p>@endforelse</div>
+@endsection
