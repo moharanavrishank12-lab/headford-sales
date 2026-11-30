@@ -31,7 +31,7 @@ class SalesCheck extends Command
         }
         $sa = GmailMailPort::serviceAccount();
         if ($sa) {
-            $ok(true, 'Google service account (sender wali): '.$sa['client_email']);
+            $ok(! str_contains($sa['client_email'], 'headford-sender@'), 'Google service account (Sales ki apni): '.$sa['client_email'].(str_contains($sa['client_email'], 'headford-sender@') ? ' - YEH SENDER KI CHAABI HAI, Sales ki alag chaabi lagao' : ''));
             foreach (GmailMailPort::allowlist() as $b) {
                 try { \Illuminate\Support\Facades\Cache::forget('gtok:'.$b); app(GmailMailPort::class)->token($b); $ok(true, "Mailbox $b - Gmail access mila"); }
                 catch (\Throwable $e) { $ok(false, "Mailbox $b - ".mb_substr($e->getMessage(), 0, 200)); }
