@@ -76,7 +76,9 @@ class GmailMailPort implements MailPort
 
     private function api(string $mailbox, string $method, string $path, array $q = [], ?array $body = null): array
     {
-        $req = Http::withToken($this->token($mailbox))->timeout(40)->retry(2, 2000, throw: false);
+        // Padhne (GET) mein dobara koshish theek; bhejne (POST) mein nahi - timeout ke baad dobara bhejne se lead ko do email ja sakte the
+        $req = Http::withToken($this->token($mailbox))->timeout(40);
+        if ($method === 'GET') $req = $req->retry(2, 2000, throw: false);
         $r = $method === 'GET' ? $req->get(self::BASE.$path, $q) : $req->post(self::BASE.$path, $body ?? []);
         if (! $r->successful()) {
             throw new RuntimeException("Gmail $method $path ($mailbox): ".$r->status().' '.substr($r->body(), 0, 200));
@@ -118,6 +120,13 @@ class GmailMailPort implements MailPort
     public function get(string $mailbox, string $id): array
     {
         return self::normalize($this->api($mailbox, 'GET', "/messages/$id", ['format' => 'full']));
+    }
+
+    public function findSent(string $mailbox, string $messageId): ?array
+    {
+        $r = $this->api($mailbox, 'GET', '/messages', ['q' => 'in:sent rfc822msgid:'.trim($messageId, '<>'), 'maxResults' => 1]);
+        $m = $r['messages'][0] ?? null;
+        return $m ? ['id' => $m['id'], 'threadId' => $m['threadId'] ?? null] : null;
     }
 
     public function thread(string $mailbox, string $threadId): array

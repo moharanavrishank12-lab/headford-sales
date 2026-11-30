@@ -26,7 +26,8 @@ class Mime
     {
         $alt = 'alt_'.bin2hex(random_bytes(8));
         $h = [];
-        $h[] = 'From: '.(! empty($m['fromName']) ? '"'.str_replace('"', '', self::hdr($m['fromName'])).'" <'.self::one($m['from']).'>' : self::one($m['from']));
+        $nm = ! empty($m['fromName']) ? self::hdr(str_replace('"', '', $m['fromName'])) : '';
+        $h[] = 'From: '.($nm !== '' ? (str_starts_with($nm, '=?') ? $nm : '"'.$nm.'"').' <'.self::one($m['from']).'>' : self::one($m['from']));
         $h[] = 'To: '.self::one($m['to']);
         if (! empty($m['cc'])) $h[] = 'Cc: '.self::one(implode(', ', (array) $m['cc']));
         if (! empty($m['bcc'])) $h[] = 'Bcc: '.self::one(implode(', ', (array) $m['bcc']));

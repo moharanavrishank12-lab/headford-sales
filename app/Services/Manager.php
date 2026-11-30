@@ -44,6 +44,13 @@ class Manager
         return Lead::where('stage', '!=', 'Archived (test)')->count();
     }
 
+    /** Auto-Submitted header: "no" (ya khaali) = insaan ne likha; baaki = machine */
+    public static function isAuto(array $m): bool
+    {
+        $v = strtolower(trim((string) ($m['autoSubmitted'] ?? '')));
+        return $v !== '' && $v !== 'no';
+    }
+
     /** Hamara apna aadmi / domain (colleague, owner, project manager) - kabhi lead nahi */
     public static function isInternal(string $email): bool
     {
@@ -91,7 +98,7 @@ class Manager
                     || collect(config('sales.cold_domains'))->contains(fn ($cd) => str_ends_with($m['from'], "@$cd") || str_ends_with($m['from'], ".$cd"))
                     || ! filter_var($m['from'], FILTER_VALIDATE_EMAIL)
                     || (! $known && (preg_match(self::SYSTEM_SENDER, $m['from']) || preg_match(self::SYSTEM_DOMAIN, $m['from']) || $bulk
-                        || (preg_match(self::SOFT_SENDER, $m['from']) && ($bulk || $m['autoSubmitted']))));
+                        || (preg_match(self::SOFT_SENDER, $m['from']) && ($bulk || self::isAuto($m)))));
                 // Ek hi email Mark aur Vijay dono ko (CC) aaya: ek hi baar
                 if (! $skip && $m['messageId'] && Message::where('message_id', $m['messageId'])->where('direction', 'in')->exists()) $skip = true;
                 if ($skip) { Kv::set("seen:$ext", 1); continue; }
@@ -146,7 +153,7 @@ class Manager
         }
 
         $action = 'reply';
-        if (preg_match(self::RX['auto'], $fresh) || preg_match('/auto-replied|auto-generated/i', $m['autoSubmitted'])) $action = 'ignore_auto';
+        if (preg_match(self::RX['auto'], $fresh) || self::isAuto($m)) $action = 'ignore_auto';
         elseif (preg_match(self::RX['unsub'], $fresh)) $action = 'unsub';
         elseif (preg_match(self::RX['notInterested'], $fresh)) $action = 'close';
         elseif (preg_match(self::RX['approve'], $fresh) && ! preg_match(self::RX['notYet'], $fresh) && in_array($lead->stage, ['Proposal sent', 'Negotiation', 'Invoice sent'], true)) $action = 'invoice';
@@ -331,10 +338,15 @@ class Manager
             if ($d->send_after && $d->send_after->isFuture()) continue;
             $c = config("sales.consultants.{$lead->owner}");
             $box = self::mailboxOf($lead->owner);
+            // Har draft ka apna pakka Message-ID: pichli koshish mein Gmail ne bhej diya tha par error aaya, to dobara mat bhejo
+            $meta = $d->meta ?: [];
+            if (empty($meta['msgid'])) { $meta['msgid'] = Mime::msgId($box); $d->update(['meta' => $meta]); }
             try {
-                $r = $this->mail->send($box, ['fromName' => $c['name'], 'to' => $lead->email, 'bcc' => $lead->approve_required ? [config('sales.owner_email')] : [],
+                $already = $d->send_fails > 0 ? $this->mail->findSent($box, $meta['msgid']) : null;
+                $r = $already ? $already + ['messageId' => $meta['msgid']] : $this->mail->send($box, ['fromName' => $c['name'], 'to' => $lead->email, 'bcc' => $lead->approve_required ? [config('sales.owner_email')] : [],
                     'subject' => $d->subject, 'text' => $d->text, 'html' => $d->html, 'inReplyTo' => $lead->last_message_id, 'references' => $lead->last_message_id,
-                    'threadId' => $lead->thread_id, 'messageId' => Mime::msgId($box)]);
+                    'threadId' => $lead->thread_id, 'messageId' => $meta['msgid']]);
+                if ($already) Note::lead($lead->id, "Pichli baar error aaya tha par email chala gaya tha - dobara nahi bheja");
             } catch (Throwable $e) {
                 $f = $d->send_fails + 1; $d->update(['send_fails' => $f]);
                 if ($f >= 3) { $d->update(['status' => 'failed', 'qa_notes' => 'Bhejna 3 baar fail: '.$e->getMessage()]); $lead->update(['needs_action' => 'owner']); }

@@ -113,4 +113,24 @@ $sl = Lead::create(['email' => 'spammy@shop7.com', 'owner' => 'mark', 'stage' =>
 TestMail::create(['mailbox' => 'mark.test@headford.local', 'folder' => 'spam', 'from' => 'spammy@shop7.com', 'to' => 'mark.test@headford.local', 'subject' => 'Re: q', 'text' => 'yes please', 'thread_id' => 'ts1', 'message_id' => '<s1@x>']);
 $M->pullInboxes();
 ok(Alert::where('lead_id', $sl->id)->where('text', 'like', '%SPAM%')->exists(), 'spam mein gaye jawab ka alert');
+echo "16. Auto-Submitted: no = insaan\n";
+ok(! Manager::isAuto(['autoSubmitted' => 'no']) && Manager::isAuto(['autoSubmitted' => 'auto-replied']) && ! Manager::isAuto(['autoSubmitted' => '']), 'Auto-Submitted: no wala insaan maana');
+TestMailPort::inbound('mark.test@headford.local', 'support@humanshop.com', 'Kim', 'q', 'Can you check our product page?', ['Auto-Submitted' => 'no']);
+$M->pullInboxes();
+ok(Lead::where('email', 'support@humanshop.com')->exists(), 'support@ + Auto-Submitted: no = lead bana');
+
+echo "16b. Pichli koshish mein email chala gaya tha (error ke bawajood) - dobara nahi\n";
+$y = Lead::create(['email' => 'once@shop5.com', 'owner' => 'mark', 'stage' => 'Replied']);
+$dr = $y->drafts()->create(['kind' => 'reply', 'subject' => 'Re: q', 'html' => '<p>hello there</p>', 'text' => 'hello', 'status' => 'approved', 'send_after' => now()->subMinute(), 'send_fails' => 1, 'meta' => ['msgid' => '<fixed1@headford.local>']]);
+TestMail::create(['mailbox' => 'mark.test@headford.local', 'folder' => 'sent', 'from' => 'mark.test@headford.local', 'to' => 'once@shop5.com', 'subject' => 'Re: q', 'text' => 'hello', 'thread_id' => 'tz', 'message_id' => '<fixed1@headford.local>']);
+$M->sendApproved();
+ok($leadSends('once@shop5.com') === 1 && $dr->fresh()->status === 'sent', 'Sent mein mil gaya: dobara nahi bheja, draft sent');
+
+echo "17. Reset (sirf test mode)\n";
+config(['sales.mode' => 'live']);
+ok(Illuminate\Support\Facades\Artisan::call('sales:reset-test') === 1 && Lead::count() > 0, 'live mode mein reset mana');
+config(['sales.mode' => 'test']);
+$since = Kv::get('sender_since');
+Illuminate\Support\Facades\Artisan::call('sales:reset-test');
+ok(Lead::count() === 0 && TestMail::count() === 0 && Kv::get('sender_since') === $since, 'test reset: sab saaf, sender cursor bacha');
 done();

@@ -23,6 +23,12 @@ class TestMailPort implements MailPort
             'listUnsubscribe' => $h['List-Unsubscribe'] ?? '', 'precedence' => $h['Precedence'] ?? '', 'attachments' => $m->attachments, 'date' => $m->created_at];
     }
 
+    public function findSent(string $mailbox, string $messageId): ?array
+    {
+        $m = TestMail::where('mailbox', strtolower($mailbox))->where('folder', 'sent')->where('message_id', $messageId)->first();
+        return $m ? ['id' => 't'.$m->id, 'threadId' => $m->thread_id] : null;
+    }
+
     public function thread(string $mailbox, string $threadId): array
     {
         return TestMail::where('mailbox', strtolower($mailbox))->where('thread_id', $threadId)->orderBy('id')->get()->map(fn ($m) => $this->get($mailbox, 't'.$m->id))->all();

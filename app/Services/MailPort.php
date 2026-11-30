@@ -14,6 +14,9 @@ interface MailPort
     /** @return array{id:string,threadId:?string,messageId:string} */
     public function send(string $mailbox, array $m): array;
 
+    /** Hamara bheja email (Message-ID se) Sent mein hai? ['id','threadId'] ya null */
+    public function findSent(string $mailbox, string $messageId): ?array;
+
     /** Ek thread ke saare emails (purane pehle), har ek get() jaisa */
     public function thread(string $mailbox, string $threadId): array;
 }

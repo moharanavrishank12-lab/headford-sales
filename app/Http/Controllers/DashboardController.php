@@ -33,7 +33,6 @@ class DashboardController extends Controller
     {
         $ip = 'login:'.$r->ip();
         if (Cache::get($ip, 0) >= 5) return back()->with('msg', '5 galat koshish. 15 minute baad.');
-        if (Cache::get('login:all', 0) >= 30) return back()->with('msg', 'Bahut galat koshishein - 1 ghante ke liye login band.'); // alag-alag IP se bhi andaza lagana band
         if ($r->session()->get('pw_ok')) {
             $code = $r->session()->get('login_code');
             if ((int) $r->session()->get('login_code_at') < time() - 600) { $r->session()->forget(['pw_ok', 'login_code']); return redirect('/login')->with('msg', 'Code purana ho gaya (10 min). Dobara password daalo.'); }
@@ -41,12 +40,12 @@ class DashboardController extends Controller
                 $r->session()->forget(['pw_ok', 'login_code']); $r->session()->regenerate(); $r->session()->put('hs_ok', true);
                 return redirect('/');
             }
-            Cache::put($ip, Cache::get($ip, 0) + 1, 900); Cache::put('login:all', Cache::get('login:all', 0) + 1, 3600);
+            Cache::put($ip, Cache::get($ip, 0) + 1, 900);
             return back()->with('msg', 'Code galat');
         }
         $pw = (string) config('sales.dashboard_password');
         if (strlen($pw) < 10 || ! hash_equals($pw, (string) $r->input('password'))) {
-            Cache::put($ip, Cache::get($ip, 0) + 1, 900); Cache::put('login:all', Cache::get('login:all', 0) + 1, 3600);
+            Cache::put($ip, Cache::get($ip, 0) + 1, 900);
             return back()->with('msg', 'Password galat');
         }
         $alertsConnected = config('sales.mode') === 'live' && (GmailMailPort::serviceAccount() || Mailbox::where('email', strtolower(config('sales.alerts_mailbox')))->whereNotNull('refresh_token')->exists());
