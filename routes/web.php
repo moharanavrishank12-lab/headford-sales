@@ -6,6 +6,7 @@ use App\Http\Controllers\WebhookController;
 use App\Http\Middleware\DashAuth;
 use Illuminate\Support\Facades\Route;
 
+Route::view('/privacy', 'privacy');
 Route::get('/login', [D::class, 'loginForm']);
 Route::post('/login', [D::class, 'login']);
 Route::get('/logout', [D::class, 'logout']);
