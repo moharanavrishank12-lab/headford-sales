@@ -1,0 +1,392 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Alert;
+use App\Models\Draft;
+use App\Models\Lead;
+use App\Models\Message;
+use Illuminate\Support\Facades\Log;
+use Throwable;
+
+/**
+ * SALES MANAGER: har 5 minute niyam wala kaam (bina token). Claude sirf tab jab email/audit likhna ho.
+ */
+class Manager
+{
+    const RX = [
+        'unsub' => '/\b(unsubscribe|remove me|stop (emailing|contacting)|take me off|do not (email|contact))\b/i',
+        'notInterested' => "/\b(not interested|no thanks|no thank you|we('| a)re (all )?set|not a fit|pass on this)\b/i",
+        'auto' => '/\b(out of (the )?office|automatic reply|auto-?reply|on vacation|away from (my )?(desk|email)|delivery status notification|undeliverable)\b/i',
+        'approve' => "/\b(approved|send (me |us )?(the |an )?invoice|ready to (start|pay|go)|let'?s (do it|start|go ahead|proceed)|go ahead|where do i pay|how do i pay)\b/i",
+        'notYet' => "/\b(not|n't|no|never|hold off|wait|later|maybe|unless|until|before we|if we)\b[^.?!\n]{0,40}\b(approved|invoice|ready|go ahead|start|pay|proceed|do it)\b|\b(approved|go ahead)\b[^.?!\n]{0,20}\b(yet|later)\b/i",
+        'call' => "/\b(call|phone|zoom|google meet|meet|talk|speak)\b.*\?|\b(can we|let'?s|could we) (talk|speak|hop on|jump on|have a call|meet)\b/i",
+        'price' => '/\b(price|pricing|cost|quote|proposal|package|deliverables?|how much|budget|estimate)\b/i',
+        'audit' => "/\b(audit|what('| i)s wrong|what issues|which errors|what errors|show me|send (it|the report|the audit))\b/i",
+    ];
+    const SYSTEM_SENDER = '/^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications?|notify|newsletter|news|alerts?|updates?|marketing|billing|invoice|receipts?|support)[@+.-]/i';
+    const SYSTEM_DOMAIN = '/@(.*\.)?(shopify\.com|google\.com|facebookmail\.com|instantly\.ai|stripe\.com|razorpay\.com|paypal\.com|linkedin\.com|mailchimp\.com|klaviyo\.com|amazonses\.com)$/i';
+    const STAGE_AFTER = ['handoff' => null, 'audit' => 'Audit sent', 'reply' => null, 'meet' => null, 'proposal' => 'Proposal sent', 'invoice' => 'Invoice sent', 'close' => 'Lost', 'welcome' => 'Won', 'weekly' => 'Won', 'followup' => null];
+
+    public function __construct(private MailPort $mail, private Writer $writer, private Auditor $auditor, private Razorpay $rzp, private SenderBridge $bridge) {}
+
+    public static function mailboxOf(string $owner): string
+    {
+        $c = config("sales.consultants.$owner");
+        return strtolower(config('sales.mode') === 'live' ? $c['email'] : $c['test_email']);
+    }
+
+    public static function isExistingClient(string $email, ?string $website): bool
+    {
+        $d = Text::domainOf($email); $w = strtolower(preg_replace('/^www\./', '', (string) $website));
+        foreach (config('sales.existing_clients') as $x) {
+            $x = strtolower($x);
+            if (str_contains($x, '@') ? strtolower($email) === $x : (str_contains($x, '.') ? ($d === $x || str_ends_with($d, ".$x") || $w === $x) : (str_contains(preg_replace('/[^a-z0-9]/', '', $d), $x) || str_contains(preg_replace('/[^a-z0-9]/', '', $w), $x)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ---------------- 1. Inbox padhna ----------------
+    public function pullInboxes(): int
+    {
+        $ours = array_map(fn ($o) => self::mailboxOf($o), array_keys(config('sales.consultants')));
+        $ours[] = strtolower(config('sales.alerts_mailbox'));
+        $since = Kv::get('mode_started_at');
+        $n = 0;
+        foreach (array_keys(config('sales.consultants')) as $owner) {
+            $box = self::mailboxOf($owner);
+            foreach (array_reverse($this->mail->list($box, 'inbox', 3, 200)) as $item) {
+                $ext = "$box:{$item['id']}";
+                if (Message::where('ext_id', $ext)->exists() || Kv::get("seen:$ext")) continue;
+                $m = $this->mail->get($box, $item['id']);
+                $skip = in_array($m['from'], $ours, true)
+                    || ($since && $m['date'] && $m['date']->toIso8601String() < $since)
+                    || collect(config('sales.cold_domains'))->contains(fn ($cd) => str_ends_with($m['from'], "@$cd") || str_ends_with($m['from'], ".$cd"))
+                    || preg_match(self::SYSTEM_SENDER, $m['from']) || preg_match(self::SYSTEM_DOMAIN, $m['from']) || $m['listUnsubscribe'] || preg_match('/bulk|list|junk/i', $m['precedence']);
+                if ($skip) { Kv::set("seen:$ext", 1); continue; }
+                $this->ingest($owner, $box, $ext, $m);
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    public function ingest(string $owner, string $box, string $ext, array $m): Lead
+    {
+        $email = $m['from']; $body = $m['text'] ?: Text::htmlToText($m['html']); $fresh = Text::newest($body);
+        $lead = Lead::where('email', $email)->first();
+        if (! $lead) {
+            $dom = Text::domainOf($email);
+            $same = $dom && ! in_array($dom, Text::FREE_MAIL, true) ? Lead::where('email', 'like', "%@$dom")->orderBy('id')->first() : null;
+            $site = Text::guessWebsite($email, $body);
+            $approve = Lead::count() < config('sales.approve_first_n_leads');
+            $lead = Lead::create(['email' => $email, 'name' => $m['fromName'] ?: null, 'website' => $site, 'store' => $site ? explode('.', $site)[0] : null,
+                'owner' => $same?->owner ?? $owner, 'stage' => 'New', 'approve_required' => $same ? true : $approve,
+                'thread_subject' => preg_replace('/^(re|fwd?):\s*/i', '', $m['subject']), 'thread_id' => $m['threadId']]);
+            if ($same) Note::alert('normal', "$email usi company se hai jisse {$same->email}; ".config("sales.consultants.{$same->owner}.name").' ke paas rakha. Jawab se pehle dekh lo.', $same->id);
+            Note::lead($lead->id, 'Naya lead '.config("sales.consultants.$owner.name").' ke inbox se ('.($site ?: 'website nahi').')'.($lead->approve_required ? ' - approval required' : ''));
+        } elseif ($lead->owner !== $owner) {
+            Note::alert('normal', "$email ne ".config("sales.consultants.$owner.name").' ko likha, lekin lead '.config("sales.consultants.{$lead->owner}.name").' ki hai. Wahin rakha.', $lead->id);
+        }
+        if (! $lead->website && ($w = Text::guessWebsite($email, $body))) $lead->update(['website' => $w, 'store' => $lead->store ?: explode('.', $w)[0]]);
+        Message::create(['lead_id' => $lead->id, 'direction' => 'in', 'mailbox' => $box, 'ext_id' => $ext, 'message_id' => $m['messageId'], 'subject' => $m['subject'], 'text' => $body, 'html' => $m['html'], 'at' => now()]);
+
+        $action = 'reply';
+        if (preg_match(self::RX['auto'], $fresh) || preg_match('/auto-replied|auto-generated/i', $m['autoSubmitted'])) $action = 'ignore_auto';
+        elseif (preg_match(self::RX['unsub'], $fresh)) $action = 'unsub';
+        elseif (preg_match(self::RX['notInterested'], $fresh)) $action = 'close';
+        elseif (preg_match(self::RX['approve'], $fresh) && ! preg_match(self::RX['notYet'], $fresh) && in_array($lead->stage, ['Proposal sent', 'Negotiation', 'Invoice sent'], true)) $action = 'invoice';
+        elseif (preg_match(self::RX['call'], $fresh)) $action = 'meet';
+        elseif (preg_match(self::RX['price'], $fresh)) $action = 'proposal';
+        elseif (preg_match(self::RX['audit'], $fresh) || $lead->stage === 'New') $action = 'audit';
+        if ($m['attachments']) Note::alert('high', "$email ne file bheji. Mailbox mein kholo; jawab aapki approval ka intezaar karega.", $lead->id);
+
+        $upd = ['last_in_at' => now(), 'last_message_id' => $m['messageId'] ?: $lead->last_message_id, 'thread_id' => $m['threadId'] ?: $lead->thread_id];
+        if ($m['attachments']) $upd['review_next'] = true;
+        if (self::isExistingClient($email, $lead->website) && $lead->stage !== 'Won') {
+            $upd += ['needs_action' => 'owner', 'next_followup_at' => null];
+            Note::alert('high', "Existing client {$lead->label()} ne likha: \"".mb_substr($fresh, 0, 160).'". Kuch nahi bheja - khud jawab do.', $lead->id);
+        } elseif ($action === 'ignore_auto') {
+            if ($lead->next_followup_at) $upd['next_followup_at'] = $lead->next_followup_at->addDays(3);
+            Note::lead($lead->id, 'Auto-reply aaya; follow-up 3 din aage');
+        } elseif ($action === 'unsub') {
+            $upd += ['stage' => 'Unsubscribed', 'needs_action' => null, 'next_followup_at' => null];
+            Note::lead($lead->id, 'Band karne ko kaha. Ab koi email nahi.');
+        } elseif ($lead->stage === 'Won') {
+            $upd['needs_action'] = 'owner';
+            Note::alert('high', "Client {$lead->label()} ne likha: \"".mb_substr($fresh, 0, 160).'" - khud jawab do ya system ko batao kya likhna hai.', $lead->id);
+        } else {
+            $upd += ['needs_action' => $action, 'next_followup_at' => null, 'followups_sent' => 0];
+            if ($action === 'close') $upd['stage'] = 'Lost';
+            elseif (in_array($lead->stage, ['Proposal sent', 'Invoice sent'], true)) $upd['stage'] = 'Negotiation';
+            elseif (in_array($lead->stage, ['Not now', 'Lost', 'Unsubscribed', 'On hold'], true)) { $upd['stage'] = 'Replied'; Note::lead($lead->id, "Lead ne dobara likha; \"{$lead->stage}\" se wapas khula"); }
+            if ($action === 'meet') { $upd['meet_requested'] = true; Note::alert('high', "{$lead->label()} baat karna chahte hain. Aapke 7 PM-1 AM IST (= 8:30 AM-2:30 PM New York) mein do Google Meet time chuno aur ".config("sales.consultants.{$lead->owner}.name").' ke mailbox se bhejo. Tab tak system email se jawab de raha hai.', $lead->id); }
+        }
+        if ($action !== 'ignore_auto') $lead->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']);
+        $lead->update($upd);
+        return $lead->fresh();
+    }
+
+    /** Sent folder: kisi ne mailbox se haath se jawab diya to system dobara nahi bhejega */
+    public function pullSent(): int
+    {
+        $n = 0;
+        foreach (array_keys(config('sales.consultants')) as $owner) {
+            $box = self::mailboxOf($owner);
+            foreach ($this->mail->list($box, 'sent', 3, 200) as $item) {
+                $ext = "$box:{$item['id']}";
+                if (Message::where('ext_id', $ext)->exists() || Kv::get("seen:$ext")) continue;
+                $m = $this->mail->get($box, $item['id']);
+                if (Message::where('message_id', $m['messageId'])->where('direction', 'out')->exists()) { Kv::set("seen:$ext", 1); continue; } // system ka apna
+                $lead = Lead::whereIn('email', $m['to'])->first();
+                if (! $lead) { Kv::set("seen:$ext", 1); continue; }
+                Message::create(['lead_id' => $lead->id, 'direction' => 'out', 'kind' => 'manual', 'mailbox' => $box, 'ext_id' => $ext, 'message_id' => $m['messageId'], 'subject' => $m['subject'], 'text' => $m['text'], 'html' => $m['html'], 'at' => now()]);
+                $lead->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']);
+                $lead->update(['needs_action' => null, 'last_out_at' => now(), 'followups_sent' => 0, 'next_followup_at' => now()->addDays(config('sales.followup_days')[0]), 'stage' => $lead->stage === 'New' ? 'Replied' : $lead->stage]);
+                Note::lead($lead->id, "Mailbox se haath se jawab gaya ($box) - system ka draft hataya, follow-up phir se gina");
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    // ---------------- 2. Likhna ----------------
+    public function ensureAudit(Lead $lead): ?array
+    {
+        if (! $lead->website) return null;
+        if ($a = $lead->latestAudit()) return $a;
+        try {
+            $last = $lead->messages()->where('direction', 'in')->latest('id')->first();
+            ['facts' => $facts, 'result' => $res] = $this->auditor->audit($lead->website, $last ? mb_substr(Text::newest($last->text), 0, 600) : '', $lead->notes['pc_audit'] ?? null);
+            $aov = ($facts['currency'] ?? '') === 'USD' ? ($facts['aov_estimate'] ?? $res['aov_used'] ?? null) : null;
+            $lead->audits()->create(['website' => $facts['base'] ?? $lead->website, 'aov' => $aov, 'facts' => $facts, 'findings' => $res]);
+            $lead->update(['aov' => $aov ?? $lead->aov, 'store' => $res['store_name'] ?? $lead->store]);
+            Note::lead($lead->id, 'Website audit: '.count($res['findings'] ?? []).' kamiyan, average daam '.($aov ? '$'.round($aov) : 'pata nahi'));
+            return $lead->fresh()->latestAudit();
+        } catch (Throwable $e) {
+            Note::alert('normal', "Audit nahi hua ({$lead->website}): {$e->getMessage()}. Bina audit jawab.", $lead->id);
+            return null;
+        }
+    }
+
+    public function makeDraft(Lead $lead, string $kind, array $extra = []): string
+    {
+        $audit = in_array($kind, ['audit', 'reply', 'proposal', 'followup', 'meet', 'handoff'], true) ? $this->ensureAudit($lead) : null;
+        $lead = $lead->fresh();
+        $real = $kind === 'audit' && ! $audit ? 'reply' : $kind;
+        $w = $this->writer->write($lead, $real, $audit, $extra);
+        $status = ! $w['qa']['ok'] ? 'held' : (($real === 'invoice' || $lead->review_next || ($lead->approve_required && $real !== 'weekly')) ? 'pending' : 'approved');
+        if ($lead->review_next) $lead->update(['review_next' => false]);
+        $lead->drafts()->create(['kind' => $real, 'subject' => $w['subject'], 'html' => $w['html'], 'text' => $w['text'], 'status' => $status,
+            'qa_notes' => implode("\n", $w['qa']['problems']), 'technique' => $w['technique'],
+            'meta' => ['pkg' => ['name' => $w['pkg']['name'], 'price' => $w['pkg']['price']], 'payback' => $w['payback']] + ($extra['meta'] ?? []),
+            'send_after' => Clock::humanSendTime($real)]);
+        Note::lead($lead->id, "Draft $real likha ($status)");
+        if ($status === 'held') Note::alert('high', "{$lead->label()} ka email QA ne roka: {$w['qa']['problems'][0]}", $lead->id);
+        if ($status === 'pending') Note::alert('normal', "Approval chahiye: {$lead->label()} ($real)", $lead->id);
+        return $status;
+    }
+
+    public function invoiceFlow(Lead $lead): void
+    {
+        if (! $lead->quoted_amount) {
+            $lead->update(['needs_action' => 'owner']);
+            Note::alert('high', "{$lead->label()} ne approve kiya, lekin package ka daam record mein nahi. Lead page par package set karo.", $lead->id);
+            return;
+        }
+        if (! Razorpay::ready()) {
+            Note::alert('high', "{$lead->label()} ne \${$lead->quoted_amount} approve kiya. Razorpay keys abhi nahi - invoice ruka hai.", $lead->id);
+            return;
+        }
+        $deposit = (float) round($lead->quoted_amount / 2);
+        if (! $lead->paylink_id) {
+            $l = $this->rzp->createLink($deposit, "HeadFord Interactive - {$lead->package} - 50% to start", $lead->id, $lead->name, $lead->email);
+            $lead->update(['paylink_id' => $l['id'], 'paylink_url' => $l['short_url'], 'paylink_amount' => $deposit]);
+            Note::lead($lead->id, "Razorpay link bana: \$$deposit ({$l['id']})");
+        }
+        $this->makeDraft($lead->fresh(), 'invoice', ['paylink' => $lead->fresh()->paylink_url, 'amount' => $deposit, 'what' => "50% deposit for {$lead->package}"]);
+    }
+
+    public function writePending(): int
+    {
+        $n = 0;
+        $leads = Lead::whereIn('needs_action', ['reply', 'audit', 'proposal', 'meet', 'close', 'invoice', 'handoff', 'welcome', 'followup'])
+            ->whereDoesntHave('drafts', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'held']))->orderBy('last_in_at')->get();
+        foreach ($leads as $lead) {
+            if ($lead->stage !== 'Won' && self::isExistingClient($lead->email, $lead->website)) {
+                $lead->update(['needs_action' => 'owner']);
+                Note::alert('high', "{$lead->label()} existing clients ki list mein hai. Kuch nahi bheja - khud sambhalo.", $lead->id);
+                continue;
+            }
+            try {
+                $lead->needs_action === 'invoice' ? $this->invoiceFlow($lead) : $this->makeDraft($lead, $lead->needs_action);
+                $lead->update(['write_fails' => 0]);
+                $n++;
+            } catch (Throwable $e) {
+                if (str_contains($e->getMessage(), 'Daily Claude limit')) { Note::alert('high', 'Claude ki daily limit poori; leads kal tak rukengi.'); break; }
+                $f = $lead->write_fails + 1;
+                $lead->update(['write_fails' => $f >= 2 ? 0 : $f] + ($f >= 2 ? ['needs_action' => 'owner'] : []));
+                Note::alert('high', "{$lead->label()} ka email nahi likh paya".($f >= 2 ? ' (do baar - roka, lead page dekho)' : '').": {$e->getMessage()}", $lead->id);
+            }
+        }
+        return $n;
+    }
+
+    // ---------------- 3. Bhejna ----------------
+    public function sendApproved(): int
+    {
+        $n = 0;
+        foreach (Draft::where('status', 'approved')->with('lead')->orderBy('id')->get() as $d) {
+            $lead = $d->lead;
+            if ($d->kind === 'followup' && ! Clock::inFollowupHours()) continue;
+            if ($d->send_after && $d->send_after->isFuture()) continue;
+            $c = config("sales.consultants.{$lead->owner}");
+            $box = self::mailboxOf($lead->owner);
+            try {
+                $r = $this->mail->send($box, ['fromName' => $c['name'], 'to' => $lead->email, 'bcc' => $lead->approve_required ? [config('sales.owner_email')] : [],
+                    'subject' => $d->subject, 'text' => $d->text, 'html' => $d->html, 'inReplyTo' => $lead->last_message_id, 'references' => $lead->last_message_id,
+                    'threadId' => $lead->thread_id, 'messageId' => Mime::msgId($box)]);
+            } catch (Throwable $e) {
+                $f = $d->send_fails + 1; $d->update(['send_fails' => $f]);
+                if ($f >= 3) { $d->update(['status' => 'failed', 'qa_notes' => 'Bhejna 3 baar fail: '.$e->getMessage()]); $lead->update(['needs_action' => 'owner']); }
+                Note::alert('high', "Email nahi gaya ({$d->kind} -> {$lead->email})".($f >= 3 ? ' 3 baar - roka' : ', phir koshish hogi').": {$e->getMessage()}", $lead->id);
+                if (preg_match('/permission|token|Connect|cURL|timed out|Could not resolve/i', $e->getMessage())) break;
+                continue;
+            }
+            $d->update(['status' => 'sent', 'sent_at' => now()]);
+            Message::create(['lead_id' => $lead->id, 'direction' => 'out', 'kind' => $d->kind, 'mailbox' => $box, 'ext_id' => "$box:{$r['id']}", 'message_id' => $r['messageId'], 'subject' => $d->subject, 'text' => $d->text, 'html' => $d->html, 'at' => now()]);
+            $meta = $d->meta ?: [];
+            $upd = ['last_out_at' => now(), 'needs_action' => null, 'thread_id' => $r['threadId'] ?: $lead->thread_id, 'last_message_id' => $r['messageId']];
+            $st = ! empty($meta['final']) ? null : (self::STAGE_AFTER[$d->kind] ?? null);
+            if ($st) $upd['stage'] = $st; elseif ($lead->stage === 'New') $upd['stage'] = 'Replied';
+            if ($d->kind === 'proposal' && ! empty($meta['pkg'])) { $upd['package'] = $meta['pkg']['name']; $upd['quoted_amount'] = $meta['pkg']['price']; }
+            $days = config('sales.followup_days');
+            if (in_array($d->kind, ['audit', 'reply', 'proposal', 'invoice', 'handoff'], true) && empty($meta['final']) && $lead->stage !== 'Won') { $upd['followups_sent'] = 0; $upd['next_followup_at'] = now()->addDays($days[0]); }
+            if ($d->kind === 'followup') {
+                $k = $lead->followups_sent + 1; $upd['followups_sent'] = $k;
+                $upd['next_followup_at'] = $k < count($days) ? now()->addDays($days[$k] - $days[$k - 1]) : null;
+                if ($k >= count($days)) {
+                    if ($lead->stage === 'Invoice sent') Note::alert('high', "{$lead->email} ne 3 reminder ke baad bhi payment nahi kiya. Aapka faisla.", $lead->id);
+                    else $upd['stage'] = 'Not now';
+                }
+            }
+            if (in_array($d->kind, ['close', 'welcome', 'weekly', 'meet'], true)) $upd['next_followup_at'] = null;
+            $lead->update($upd);
+            Note::lead($lead->id, "Bheja: {$d->kind} ({$c['name']})");
+            $n++;
+        }
+        return $n;
+    }
+
+    // ---------------- 4. Follow-ups ----------------
+    public function followups(): int
+    {
+        if (! Clock::inFollowupHours()) return 0;
+        $n = 0;
+        foreach (Lead::whereNotNull('next_followup_at')->where('next_followup_at', '<=', now())->whereNull('needs_action')
+            ->whereNotIn('stage', ['Won', 'Lost', 'Unsubscribed', 'Not now', 'On hold', 'Archived (test)'])
+            ->whereDoesntHave('drafts', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'held']))->get() as $lead) {
+            try {
+                $this->makeDraft($lead, 'followup', $lead->stage === 'Invoice sent' && $lead->paylink_url ? ['paylink' => $lead->paylink_url, 'amount' => (float) $lead->paylink_amount, 'what' => "50% deposit for {$lead->package}", 'reminder' => true] : []);
+                $n++;
+            } catch (Throwable $e) {
+                Note::alert('normal', "Follow-up nahi likha ({$lead->email}): {$e->getMessage()}", $lead->id);
+                if (str_contains($e->getMessage(), 'Daily Claude limit')) break;
+            }
+        }
+        return $n;
+    }
+
+    // ---------------- 5. Payment ----------------
+    public function markPaid(Lead $lead, string $linkId): void
+    {
+        if ($lead->final_link_id === $linkId) {
+            if (! $lead->final_paid_at) { $lead->update(['final_paid_at' => now()]); Note::lead($lead->id, "FINAL PAYMENT \${$lead->final_amount} aaya. Poora paid."); Note::alert('high', "FULLY PAID: {$lead->label()} ne final \${$lead->final_amount} diya.", $lead->id); }
+            return;
+        }
+        if ($lead->paylink_id !== $linkId || $lead->stage === 'Won') return;
+        $lead->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']);
+        $lead->update(['stage' => 'Won', 'won_at' => now(), 'next_followup_at' => null, 'needs_action' => 'welcome']);
+        Note::lead($lead->id, "PAID \${$lead->paylink_amount} (Razorpay $linkId)");
+        Note::alert('high', "PAID: {$lead->label()} ne \${$lead->paylink_amount} diya. Welcome email likha ja raha hai.", $lead->id);
+    }
+
+    /** Webhook ke alawa safety ke liye har 15 min check */
+    public function checkPayments(): int
+    {
+        if (! Razorpay::ready() || time() - (int) Kv::get('last_pay_check', 0) < 900) return 0;
+        Kv::set('last_pay_check', time());
+        $n = 0;
+        foreach (Lead::where(fn ($q) => $q->whereNotNull('paylink_id')->where('stage', '!=', 'Won'))->orWhere(fn ($q) => $q->whereNotNull('final_link_id')->whereNull('final_paid_at'))->get() as $lead) {
+            foreach (array_filter([$lead->stage !== 'Won' ? $lead->paylink_id : null, ! $lead->final_paid_at ? $lead->final_link_id : null]) as $id) {
+                try {
+                    $l = $this->rzp->getLink($id);
+                    if (($l['status'] ?? '') === 'paid') { $this->markPaid($lead->fresh(), $id); $n++; }
+                    elseif (in_array($l['status'] ?? '', ['expired', 'cancelled'], true) && $id === $lead->paylink_id) {
+                        $lead->update(['paylink_id' => null, 'paylink_url' => null]);
+                        Note::alert('high', "{$lead->label()} ka payment link {$l['status']} ho gaya bina payment. Faisla: khud follow up, ya package dobara set karke naya invoice.", $lead->id);
+                    }
+                } catch (Throwable $e) { Note::alert('normal', "Razorpay check fail: {$e->getMessage()}", $lead->id); }
+            }
+        }
+        return $n;
+    }
+
+    public function finalInvoice(Lead $lead): void
+    {
+        if ($lead->stage !== 'Won' || ! $lead->quoted_amount) throw new \RuntimeException('Sirf Won deal jiska package daam ho');
+        $amount = (float) round($lead->quoted_amount - ($lead->paylink_amount ?: 0));
+        if (! ($amount > 0)) throw new \RuntimeException('Kuch baaki nahi');
+        if (! $lead->final_link_id) {
+            $l = $this->rzp->createLink($amount, "HeadFord Interactive - {$lead->package} - final payment at launch", $lead->id, $lead->name, $lead->email);
+            $lead->update(['final_link_id' => $l['id'], 'final_link_url' => $l['short_url'], 'final_amount' => $amount]);
+        }
+        $this->makeDraft($lead->fresh(), 'invoice', ['paylink' => $lead->fresh()->final_link_url, 'amount' => $amount, 'what' => "final payment for {$lead->package}, due at launch", 'final' => true, 'meta' => ['final' => true]]);
+    }
+
+    // ---------------- 6. Yaad dilana ----------------
+    public function remindWaiting(): int
+    {
+        $old = Draft::whereIn('status', ['pending', 'held'])->where('created_at', '<=', now()->subHours(6))->with('lead')->get();
+        if ($old->isEmpty() || time() - (int) Kv::get('waiting_reminder_at', 0) < 21600) return $old->count();
+        Kv::set('waiting_reminder_at', time());
+        Alert::where('text', 'like', 'Reminder:%')->update(['done' => true]);
+        Note::alert('high', "Reminder: {$old->count()} email 6+ ghante se aapke OK ka intezaar kar rahe ({$old->take(5)->map(fn ($d) => $d->lead->label())->implode(', ')}). Leads thandi ho rahi hain.");
+        return $old->count();
+    }
+
+    /** Test se live: rehearsal ki leads ko alag kar do, taaki kisi asli aadmi ko test email kabhi na jaye */
+    public function switchModeIfNeeded(): void
+    {
+        $mode = config('sales.mode');
+        if (Kv::get('mode') === $mode) return;
+        if (Kv::get('mode') === 'test' && $mode === 'live') {
+            foreach (Lead::where('stage', '!=', 'Archived (test)')->get() as $l) {
+                $l->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']);
+                $l->update(['stage' => 'Archived (test)', 'needs_action' => null, 'next_followup_at' => null, 'email' => "archived-test-{$l->id}@headford.local", 'notes' => array_merge($l->notes ?? [], ['test_email' => $l->email])]);
+            }
+            Note::alert('high', 'LIVE mode shuru. Rehearsal ki saari leads "Archived (test)" mein daal di; unhe kabhi email nahi jayega.');
+        }
+        Kv::set('mode', $mode);
+        Kv::set('mode_started_at', now()->toIso8601String()); // isse purane email kabhi jawab nahi paayenge
+    }
+
+    // ---------------- 5 minute ka check ----------------
+    public function tick(string $why = 'timer'): array
+    {
+        $this->switchModeIfNeeded();
+        $res = [];
+        foreach (['sender' => fn () => $this->bridge->pull(), 'waiting' => fn () => $this->remindWaiting(), 'inbox' => fn () => $this->pullInboxes(), 'sent' => fn () => $this->pullSent(),
+            'write' => fn () => $this->writePending(), 'send' => fn () => $this->sendApproved(), 'followups' => fn () => $this->followups(),
+            'payments' => fn () => $this->checkPayments(), 'send2' => fn () => $this->sendApproved(), 'owner' => fn () => app(OwnerMail::class)->run()] as $k => $fn) {
+            try { $res[$k] = $fn(); }
+            catch (Throwable $e) { $res[$k] = 'ERROR '.$e->getMessage(); Note::alert(in_array($k, ['inbox', 'sender'], true) ? 'high' : 'normal', "Step \"$k\" fail: ".mb_substr($e->getMessage(), 0, 300)); }
+        }
+        Kv::set('last_tick', now()->toIso8601String());
+        Kv::set('last_tick_result', json_encode($res));
+        Log::info("sales tick ($why)", $res);
+        return $res;
+    }
+}

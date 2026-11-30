@@ -1,0 +1,114 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Mailbox;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use RuntimeException;
+
+/**
+ * Live mode: asli Gmail, har mailbox ki apni permission (OAuth "Allow", domain-wide chaabi nahi).
+ * Sirf allowlist wale mailbox (Mark, Vijay, alerts) - koi aur mailbox chhua hi nahi ja sakta.
+ */
+class GmailMailPort implements MailPort
+{
+    const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
+    const SCOPES = 'openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send';
+
+    public static function allowlist(): array
+    {
+        $l = array_map(fn ($c) => strtolower($c['email']), config('sales.consultants'));
+        $l[] = strtolower(config('sales.alerts_mailbox'));
+        return array_values(array_unique($l));
+    }
+
+    public function token(string $mailbox): string
+    {
+        $mailbox = strtolower($mailbox);
+        if (! in_array($mailbox, self::allowlist(), true)) {
+            throw new RuntimeException("$mailbox allowlist mein nahi hai - access mana");
+        }
+        return Cache::remember('gtok:'.$mailbox, 3000, function () use ($mailbox) {
+            $mb = Mailbox::where('email', $mailbox)->first();
+            if (! $mb || ! $mb->refresh_token) {
+                throw new RuntimeException("$mailbox abhi jude nahi (dashboard > Mailboxes > Connect)");
+            }
+            $r = Http::asForm()->timeout(30)->post('https://oauth2.googleapis.com/token', [
+                'client_id' => config('sales.google_client_id'), 'client_secret' => config('sales.google_client_secret'),
+                'refresh_token' => $mb->refresh_token, 'grant_type' => 'refresh_token',
+            ]);
+            if (! $r->ok()) {
+                $mb->update(['last_error' => 'token: '.substr($r->body(), 0, 300)]);
+                throw new RuntimeException("$mailbox ki Google permission kaam nahi kar rahi (dobara Connect karo): ".substr($r->body(), 0, 150));
+            }
+            return $r->json('access_token');
+        });
+    }
+
+    private function api(string $mailbox, string $method, string $path, array $q = [], ?array $body = null): array
+    {
+        $req = Http::withToken($this->token($mailbox))->timeout(40)->retry(2, 2000, throw: false);
+        $r = $method === 'GET' ? $req->get(self::BASE.$path, $q) : $req->post(self::BASE.$path, $body ?? []);
+        if (! $r->successful()) {
+            throw new RuntimeException("Gmail $method $path ($mailbox): ".$r->status().' '.substr($r->body(), 0, 200));
+        }
+        return $r->json() ?? [];
+    }
+
+    public function list(string $mailbox, string $folder, int $days = 3, int $max = 100): array
+    {
+        $q = ($folder === 'sent' ? 'in:sent' : 'in:inbox -from:me')." newer_than:{$days}d";
+        $out = []; $page = null;
+        do {
+            $r = $this->api($mailbox, 'GET', '/messages', array_filter(['q' => $q, 'maxResults' => min(100, $max), 'pageToken' => $page]));
+            foreach ($r['messages'] ?? [] as $m) { $out[] = ['id' => $m['id'], 'threadId' => $m['threadId'] ?? null]; }
+            $page = $r['nextPageToken'] ?? null;
+        } while ($page && count($out) < $max);
+        return $out;
+    }
+
+    public static function header(array $msg, string $name): ?string
+    {
+        foreach ($msg['payload']['headers'] ?? [] as $h) {
+            if (strcasecmp($h['name'], $name) === 0) return $h['value'];
+        }
+        return null;
+    }
+
+    private static function parts(array $p, array &$acc): void
+    {
+        $mime = $p['mimeType'] ?? '';
+        if (! empty($p['filename'])) { $acc['att']++; }
+        elseif ($mime === 'text/plain' && isset($p['body']['data'])) { $acc['text'] .= base64_decode(strtr($p['body']['data'], '-_', '+/')); }
+        elseif ($mime === 'text/html' && isset($p['body']['data'])) { $acc['html'] .= base64_decode(strtr($p['body']['data'], '-_', '+/')); }
+        foreach ($p['parts'] ?? [] as $c) { self::parts($c, $acc); }
+    }
+
+    public function get(string $mailbox, string $id): array
+    {
+        $m = $this->api($mailbox, 'GET', "/messages/$id", ['format' => 'full']);
+        $acc = ['text' => '', 'html' => '', 'att' => 0];
+        self::parts($m['payload'] ?? [], $acc);
+        $from = (string) self::header($m, 'From');
+        $fromEmail = strtolower(preg_match('/<([^>]+)>/', $from, $x) ? $x[1] : trim($from));
+        $fromName = trim(preg_replace('/<[^>]+>/', '', $from), " \"'");
+        $to = array_map(fn ($s) => strtolower(preg_match('/<([^>]+)>/', $s, $y) ? $y[1] : trim($s)), preg_split('/,\s*/', (string) self::header($m, 'To')));
+        return ['id' => $m['id'], 'threadId' => $m['threadId'] ?? null, 'from' => $fromEmail, 'fromName' => $fromName, 'to' => $to,
+            'subject' => (string) self::header($m, 'Subject'), 'text' => $acc['text'] ?: Text::htmlToText($acc['html']), 'html' => $acc['html'],
+            'messageId' => (string) self::header($m, 'Message-ID'), 'inReplyTo' => self::header($m, 'In-Reply-To'),
+            'autoSubmitted' => (string) self::header($m, 'Auto-Submitted'), 'listUnsubscribe' => (string) self::header($m, 'List-Unsubscribe'),
+            'precedence' => (string) self::header($m, 'Precedence'), 'attachments' => $acc['att'],
+            'date' => isset($m['internalDate']) ? \Carbon\Carbon::createFromTimestampMs((int) $m['internalDate']) : now()];
+    }
+
+    public function send(string $mailbox, array $m): array
+    {
+        $msgid = $m['messageId'] ?? Mime::msgId($mailbox);
+        $raw = Mime::build(array_merge($m, ['from' => $mailbox, 'messageId' => $msgid]));
+        $body = ['raw' => rtrim(strtr(base64_encode($raw), '+/', '-_'), '=')];
+        if (! empty($m['threadId'])) { $body['threadId'] = $m['threadId']; }
+        $r = $this->api($mailbox, 'POST', '/messages/send', [], $body);
+        return ['id' => $r['id'], 'threadId' => $r['threadId'] ?? null, 'messageId' => $msgid];
+    }
+}
