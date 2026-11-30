@@ -77,7 +77,7 @@ echo "7. Claude daily limit\n";
 config(['sales.claude_max_calls_per_day' => 0]);
 TestMailPort::inbound('mark.test@headford.local', 'new@shop.com', 'N', 'Re: hi', 'Tell me more about the audit.');
 $M->pullInboxes(); $M->writePending();
-ok(Alert::where('text', 'like', '%daily limit%')->exists(), 'limit par alert, crash nahi');
+ok(Alert::where('text', 'like', 'Claude abhi kaam nahi%')->where('text', 'like', '%limit%')->exists() && Lead::where('email', 'new@shop.com')->value('needs_action') !== 'owner', 'limit par alert, crash nahi, lead owner ko nahi gayi');
 config(['sales.claude_max_calls_per_day' => 150]);
 
 echo "8. Test -> live: rehearsal leads archive\n";

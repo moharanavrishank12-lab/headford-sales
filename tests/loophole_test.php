@@ -2,6 +2,7 @@
 require __DIR__.'/boot.php';
 use App\Models\{Lead, Draft, TestMail, Alert, Message};
 use App\Services\{Manager, TestMailPort, Kv, Qa, Mime, Text, OwnerMail};
+use Illuminate\Support\Facades\Http;
 fakeWorld();
 $M = app(Manager::class);
 $leadSends = fn ($to) => TestMail::where('folder', 'sent')->where('to', $to)->count();
@@ -133,4 +134,25 @@ config(['sales.mode' => 'test']);
 $since = Kv::get('sender_since');
 Illuminate\Support\Facades\Artisan::call('sales:reset-test');
 ok(Lead::count() === 0 && TestMail::count() === 0 && Kv::get('sender_since') === $since, 'test reset: sab saaf, sender cursor bacha');
+echo "18. Claude band = koi lead fail nahi ginti\n";
+$c1 = Lead::create(['email' => 'c1@shopc.com', 'owner' => 'mark', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);
+$c2 = Lead::create(['email' => 'c2@shopc.com', 'owner' => 'vijay', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);
+$GLOBALS['claude_down'] = true;
+$M->writePending(); $M->writePending(); $M->writePending();
+ok(! $c1->fresh()->drafts()->exists(), 'Claude band: koi adhoora email nahi bana');
+ok($c1->fresh()->needs_action === 'reply' && $c2->fresh()->needs_action === 'reply' && (int) $c1->fresh()->write_fails === 0, 'credit khatam: leads waise hi intezaar mein, owner ko nahi gayi');
+ok(Alert::where('done', false)->where('text', 'like', 'Claude abhi kaam nahi%')->count() === 1, 'ek hi alert (baar-baar nahi)');
+$GLOBALS['claude_down'] = false; $M->writePending();
+ok($c1->fresh()->drafts()->exists() && $c2->fresh()->drafts()->exists(), 'Claude wapas = dono leads apne aap aage badhi');
+
+echo "19. Audit: andar ke address nahi\n";
+ok(! App\Services\Auditor::safeUrl('http://127.0.0.1/admin') && ! App\Services\Auditor::safeUrl('http://169.254.169.254/latest') && ! App\Services\Auditor::safeUrl('http://localhost') && ! App\Services\Auditor::safeUrl('ftp://x.com') && ! App\Services\Auditor::safeUrl('http://10.0.0.5'), 'localhost / cloud metadata / private IP band');
+ok(App\Services\Auditor::safeUrl('https://8.8.8.8'), 'public address chalta');
+
+echo "20. Health page\n";
+Kv::set('last_tick', now()->subHour()->toIso8601String());
+$h = app()->handle(Illuminate\Http\Request::create('/health', 'GET'));
+ok($h->getStatusCode() === 503 && str_contains($h->getContent(), 'cron'), 'check ruka = health 503 (UptimeRobot email karega)');
+Alert::query()->update(['done' => true]); Kv::set('last_tick', now()->toIso8601String()); Kv::set('last_tick_result', json_encode(['inbox' => 2]));
+ok(app()->handle(Illuminate\Http\Request::create('/health', 'GET'))->getStatusCode() === 200, 'sab theek = 200');
 done();

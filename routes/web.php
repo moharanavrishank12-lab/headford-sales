@@ -7,6 +7,16 @@ use App\Http\Middleware\DashAuth;
 use Illuminate\Support\Facades\Route;
 
 Route::view('/privacy', 'privacy');
+// UptimeRobot isse har 5 min dekhta hai: 200 = sab chal raha, 503 = kuch ruka (koi andar ki jaankari nahi dikhti)
+Route::get('/health', function () {
+    $p = [];
+    $last = \App\Services\Kv::get('last_tick');
+    if (! $last || \Carbon\Carbon::parse($last)->lt(now()->subMinutes(20))) $p[] = 'check 20 min se nahi chala (cron/server)';
+    $res = json_decode((string) \App\Services\Kv::get('last_tick_result'), true) ?: [];
+    foreach (['sender', 'inbox', 'sent', 'send', 'send2'] as $k) if (is_string($res[$k] ?? null) && str_starts_with($res[$k], 'ERROR')) $p[] = "$k step fail";
+    if (\App\Models\Alert::where('done', false)->where('text', 'like', 'Claude abhi kaam nahi%')->where('created_at', '>=', now()->subHours(2))->exists()) $p[] = 'Claude band';
+    return response($p ? 'PROBLEM: '.implode('; ', $p) : 'HEALTHY', $p ? 503 : 200)->header('Content-Type', 'text/plain')->header('Cache-Control', 'no-store');
+});
 Route::get('/login', [D::class, 'loginForm']);
 Route::post('/login', [D::class, 'login']);
 Route::get('/logout', [D::class, 'logout']);

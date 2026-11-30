@@ -12,9 +12,27 @@ class Auditor
 
     public function __construct(private Claude $claude) {}
 
+    /** Sirf internet ki public website: server ke andar ke address (localhost, 10.x, 169.254.x...) kabhi nahi */
+    public static function safeUrl(string $url): bool
+    {
+        $p = parse_url($url);
+        if (! in_array(strtolower($p['scheme'] ?? ''), ['http', 'https'], true) || empty($p['host']) || ! empty($p['user'])) return false;
+        if (isset($p['port']) && ! in_array((int) $p['port'], [80, 443], true)) return false;
+        $host = strtolower(trim($p['host'], '[]'));
+        if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) return false;
+        $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (gethostbynamel($host) ?: []);
+        if (! $ips) return false;
+        foreach ($ips as $ip) if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return false;
+        return true;
+    }
+
     private function fetch(string $url, int $t = 20): array
     {
-        $r = Http::withHeaders(['User-Agent' => self::UA, 'Accept-Language' => 'en-US', 'Cookie' => 'cart_currency=USD; localization=US'])->timeout($t)->get($url);
+        if (! self::safeUrl($url)) throw new RuntimeException('Website ka address theek nahi / andar ka address');
+        $r = Http::withHeaders(['User-Agent' => self::UA, 'Accept-Language' => 'en-US', 'Cookie' => 'cart_currency=USD; localization=US'])->timeout($t)
+            ->withOptions(['allow_redirects' => ['max' => 5, 'protocols' => ['http', 'https'], 'on_redirect' => function ($req, $res, $uri) {
+                if (! self::safeUrl((string) $uri)) throw new RuntimeException('Redirect andar ke address par - roka');
+            }]])->get($url);
         return ['status' => $r->status(), 'body' => $r->body()];
     }
 

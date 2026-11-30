@@ -17,6 +17,7 @@ function fakeWorld(): void
     Http::fake(function ($req) {
         $url = $req->url();
         if (str_starts_with($url, 'https://api.anthropic.com/')) {
+            if (! empty($GLOBALS['claude_down'])) return Http::response(['error' => ['message' => 'Your credit balance is too low to access the Anthropic API.']], 400);
             $user = $req['messages'][0]['content']; $GLOBALS['claude_prompts'][] = $user;
             if (str_contains($user, 'FACTS (JSON)')) {
                 $j = ['store_name' => 'Buffalo Jackson', 'strength' => 'Strong product photos', 'aov_used' => 120, 'findings' => [

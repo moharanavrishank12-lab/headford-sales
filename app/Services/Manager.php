@@ -250,6 +250,8 @@ class Manager
             $lead->update(['aov' => $aov ?? $lead->aov, 'store' => $res['store_name'] ?? $lead->store]);
             Note::lead($lead->id, 'Website audit: '.count($res['findings'] ?? []).' kamiyan, average daam '.($aov ? '$'.round($aov) : 'pata nahi'));
             return $lead->fresh()->latestAudit();
+        } catch (ClaudeDown $e) {
+            throw $e; // Claude band: bina audit adhoora email mat likho - baad mein poora
         } catch (Throwable $e) {
             Note::alert('normal', "Audit nahi hua ({$lead->website}): {$e->getMessage()}. Bina audit jawab.", $lead->id);
             return null;
@@ -310,8 +312,11 @@ class Manager
                 $lead->needs_action === 'invoice' ? $this->invoiceFlow($lead) : $this->makeDraft($lead, $lead->needs_action);
                 $lead->update(['write_fails' => 0]);
                 $n++;
+            } catch (ClaudeDown $e) {
+                // Lead ki galti nahi: koi lead "fail" nahi gini jaati; Claude theek hote hi sab apne aap aage badhegi
+                Note::alert('high', 'Claude abhi kaam nahi kar raha - emails likhna ruka hai (leads surakshit, Claude theek hote hi apne aap chalenge). Wajah: '.mb_substr($e->getMessage(), 0, 160));
+                break;
             } catch (Throwable $e) {
-                if (str_contains($e->getMessage(), 'Daily Claude limit')) { Note::alert('high', 'Claude ki daily limit poori; leads kal tak rukengi.'); break; }
                 $f = $lead->write_fails + 1;
                 $lead->update(['write_fails' => $f >= 2 ? 0 : $f] + ($f >= 2 ? ['needs_action' => 'owner'] : []));
                 Note::alert('high', "{$lead->label()} ka email nahi likh paya".($f >= 2 ? ' (do baar - roka, lead page dekho)' : '').": {$e->getMessage()}", $lead->id);
@@ -391,9 +396,11 @@ class Manager
             try {
                 $this->makeDraft($lead, 'followup', $lead->stage === 'Invoice sent' && $lead->paylink_url ? ['paylink' => $lead->paylink_url, 'amount' => (float) $lead->paylink_amount, 'what' => "50% deposit for {$lead->package}", 'reminder' => true] : []);
                 $n++;
+            } catch (ClaudeDown $e) {
+                Note::alert('high', 'Claude abhi kaam nahi kar raha - follow-ups ruke hain (Claude theek hote hi apne aap). Wajah: '.mb_substr($e->getMessage(), 0, 160));
+                break;
             } catch (Throwable $e) {
                 Note::alert('normal', "Follow-up nahi likha ({$lead->email}): {$e->getMessage()}", $lead->id);
-                if (str_contains($e->getMessage(), 'Daily Claude limit')) break;
             }
         }
         return $n;

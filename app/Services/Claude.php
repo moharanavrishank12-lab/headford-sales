@@ -17,13 +17,13 @@ class Claude
     {
         $key = config('sales.claude_key');
         if (! $key) {
-            throw new RuntimeException('Claude API key set nahi hai (.env CLAUDE_API_KEY)');
+            throw new ClaudeDown('Claude API key set nahi hai (.env CLAUDE_API_KEY)');
         }
         if ($this->callsToday() >= config('sales.claude_max_calls_per_day')) {
-            throw new RuntimeException('Daily Claude limit reached ('.config('sales.claude_max_calls_per_day').'). Kal tak intezaar.');
+            throw new ClaudeDown('Daily Claude limit reached ('.config('sales.claude_max_calls_per_day').'). Kal tak intezaar.');
         }
         Kv::inc('claude_calls_'.now('Asia/Kolkata')->format('Ymd'));
-        $r = Http::withHeaders(['x-api-key' => $key, 'anthropic-version' => '2023-06-01'])->timeout(240)->retry(2, 5000, function ($e, $req) {
+        try { $r = Http::withHeaders(['x-api-key' => $key, 'anthropic-version' => '2023-06-01'])->timeout(240)->retry(2, 5000, function ($e, $req) {
             return $e instanceof \Illuminate\Http\Client\ConnectionException || in_array(optional($e->response ?? null)->status(), [429, 500, 502, 503, 529], true);
         }, throw: false)->post('https://api.anthropic.com/v1/messages', [
             'model' => config('sales.claude_model'),
@@ -31,8 +31,13 @@ class Claude
             'system' => [['type' => 'text', 'text' => $staticSystem, 'cache_control' => ['type' => 'ephemeral']]],
             'messages' => [['role' => 'user', 'content' => $user]],
         ]);
+        } catch (\Illuminate\Http\Client\ConnectionException $e) { throw new ClaudeDown('Claude tak pahunch nahi: '.$e->getMessage()); }
         if (! $r->successful()) {
             $msg = $r->json('error.message') ?: substr($r->body(), 0, 200);
+            // Credit khatam / key galat / limit / Anthropic down = poora system ruka, kisi lead ki galti nahi
+            if (in_array($r->status(), [401, 402, 403, 429, 500, 502, 503, 504, 529], true) || preg_match('/credit balance|billing|overloaded|rate limit/i', (string) $msg)) {
+                throw new ClaudeDown('Claude band: '.$r->status().' '.$msg);
+            }
             throw new RuntimeException("Claude API $label: ".$r->status().' '.$msg);
         }
         $u = $r->json('usage') ?? [];
