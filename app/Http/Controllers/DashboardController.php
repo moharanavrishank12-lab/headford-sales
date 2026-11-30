@@ -47,7 +47,7 @@ class DashboardController extends Controller
             Cache::put($ip, Cache::get($ip, 0) + 1, 900);
             return back()->with('msg', 'Password galat');
         }
-        $alertsConnected = config('sales.mode') === 'live' && Mailbox::where('email', strtolower(config('sales.alerts_mailbox')))->whereNotNull('refresh_token')->exists();
+        $alertsConnected = config('sales.mode') === 'live' && (GmailMailPort::serviceAccount() || Mailbox::where('email', strtolower(config('sales.alerts_mailbox')))->whereNotNull('refresh_token')->exists());
         if (! $alertsConnected) { $r->session()->regenerate(); $r->session()->put('hs_ok', true); return redirect('/'); }
         $code = (string) random_int(100000, 999999);
         $r->session()->put('pw_ok', true); $r->session()->put('login_code', $code);
@@ -63,7 +63,7 @@ class DashboardController extends Controller
     {
         $last = Kv::get('last_tick');
         $mode = config('sales.mode');
-        $boxes = collect(GmailMailPort::allowlist())->map(fn ($b) => ['email' => $b, 'ok' => Mailbox::where('email', $b)->whereNotNull('refresh_token')->exists()]);
+        $boxes = collect(GmailMailPort::allowlist())->map(fn ($b) => ['email' => $b, 'ok' => GmailMailPort::serviceAccount() ? ! Mailbox::where('email', $b)->whereNotNull('last_error')->exists() : Mailbox::where('email', $b)->whereNotNull('refresh_token')->exists()]);
         $health = [
             ['Aakhri check', $last ? \Carbon\Carbon::parse($last)->diffForHumans() : 'kabhi nahi', $last && \Carbon\Carbon::parse($last)->gt(now()->subMinutes(15)) ? 'ok' : 'bad'],
             ['Mailboxes', $mode === 'test' ? 'test mode (nakli)' : $boxes->where('ok', true)->count().'/'.$boxes->count().' jude', $mode === 'test' || $boxes->every('ok') ? 'ok' : 'bad'],
@@ -142,7 +142,7 @@ class DashboardController extends Controller
     // ---------- Mailboxes ----------
     public function mailboxes()
     {
-        return view('mailboxes', ['boxes' => collect(GmailMailPort::allowlist())->map(fn ($b) => ['email' => $b, 'row' => Mailbox::where('email', $b)->first()])]);
+        return view('mailboxes', ['sa' => GmailMailPort::serviceAccount()['client_email'] ?? null, 'boxes' => collect(GmailMailPort::allowlist())->map(fn ($b) => ['email' => $b, 'row' => Mailbox::where('email', $b)->first()])]);
     }
 
     // ---------- Test mode: nakli inbox ----------

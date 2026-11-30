@@ -29,8 +29,17 @@ class SalesCheck extends Command
                 ->post('https://api.anthropic.com/v1/messages', ['model' => config('sales.claude_model'), 'max_tokens' => 10, 'messages' => [['role' => 'user', 'content' => 'Say OK']]]);
             $ok($r->ok(), 'Claude test call ('.config('sales.claude_model').'): '.($r->ok() ? 'chala' : $r->status().' '.substr((string) $r->json('error.message'), 0, 120)));
         }
-        $later(config('sales.google_client_id') && config('sales.google_client_secret'), 'Google OAuth client');
-        foreach (GmailMailPort::allowlist() as $b) $later(Mailbox::where('email', $b)->whereNotNull('refresh_token')->exists(), "Mailbox $b juda");
+        $sa = GmailMailPort::serviceAccount();
+        if ($sa) {
+            $ok(true, 'Google service account (sender wali): '.$sa['client_email']);
+            foreach (GmailMailPort::allowlist() as $b) {
+                try { \Illuminate\Support\Facades\Cache::forget('gtok:'.$b); app(GmailMailPort::class)->token($b); $ok(true, "Mailbox $b - Gmail access mila"); }
+                catch (\Throwable $e) { $ok(false, "Mailbox $b - ".mb_substr($e->getMessage(), 0, 200)); }
+            }
+        } else {
+            $later(config('sales.google_client_id') && config('sales.google_client_secret'), 'Google OAuth client (ya sender wali service account JSON)');
+            foreach (GmailMailPort::allowlist() as $b) $later(Mailbox::where('email', $b)->whereNotNull('refresh_token')->exists(), "Mailbox $b juda");
+        }
         $ok(SenderBridge::enabled(), 'Cold sender address + token');
         $ok(Razorpay::ready(), 'Razorpay keys '.(Razorpay::ready() ? (Razorpay::isTest() ? '(TEST)' : '(LIVE)') : ''));
         $ok((bool) config('sales.razorpay_webhook_secret'), 'Razorpay webhook secret');

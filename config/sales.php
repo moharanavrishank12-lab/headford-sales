@@ -12,6 +12,8 @@ return [
     'claude_max_calls_per_day' => (int) env('CLAUDE_MAX_CALLS_PER_DAY', 150),
 
     // Google OAuth (har mailbox alag "Allow") - Mark, Vijay, alerts
+    // Sender wali service account JSON (domain-wide delegation). Yeh ho to mailboxes ko "Connect" nahi karna padta.
+    'google_sa_json' => env('GOOGLE_SA_JSON') ?: storage_path('app/private/google-sa.json'),
     'google_client_id' => env('GOOGLE_CLIENT_ID'),
     'google_client_secret' => env('GOOGLE_CLIENT_SECRET'),
 

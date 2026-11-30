@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 /**
- * Live mode: asli Gmail, har mailbox ki apni permission (OAuth "Allow", domain-wide chaabi nahi).
+ * Live mode: asli Gmail. Pehle sender wali service account (domain-wide delegation), warna har mailbox ka OAuth "Allow".
  * Sirf allowlist wale mailbox (Mark, Vijay, alerts) - koi aur mailbox chhua hi nahi ja sakta.
  */
 class GmailMailPort implements MailPort
@@ -30,6 +30,7 @@ class GmailMailPort implements MailPort
             throw new RuntimeException("$mailbox allowlist mein nahi hai - access mana");
         }
         return Cache::remember('gtok:'.$mailbox, 3000, function () use ($mailbox) {
+            if ($sa = self::serviceAccount()) return self::delegatedToken($sa, $mailbox);
             $mb = Mailbox::where('email', $mailbox)->first();
             if (! $mb || ! $mb->refresh_token) {
                 throw new RuntimeException("$mailbox abhi jude nahi (dashboard > Mailboxes > Connect)");
@@ -44,6 +45,33 @@ class GmailMailPort implements MailPort
             }
             return $r->json('access_token');
         });
+    }
+
+    /** Sender wali hi Google service account (domain-wide delegation). Ho to OAuth "Connect" ki zarurat nahi. */
+    public static function serviceAccount(): ?array
+    {
+        $f = config('sales.google_sa_json');
+        if (! $f || ! is_readable($f)) return null;
+        $j = json_decode((string) file_get_contents($f), true);
+        return is_array($j) && ! empty($j['private_key']) && ! empty($j['client_email']) ? $j : null;
+    }
+
+    private static function delegatedToken(array $sa, string $mailbox): string
+    {
+        $b64 = fn ($x) => rtrim(strtr(base64_encode($x), '+/', '-_'), '=');
+        $now = time();
+        $head = $b64(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
+        $claim = $b64(json_encode(['iss' => $sa['client_email'], 'scope' => 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send',
+            'aud' => $sa['token_uri'] ?? 'https://oauth2.googleapis.com/token', 'iat' => $now, 'exp' => $now + 3600, 'sub' => $mailbox]));
+        if (! openssl_sign("$head.$claim", $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) throw new RuntimeException('Service account key se sign nahi hua');
+        $r = Http::asForm()->timeout(30)->post($sa['token_uri'] ?? 'https://oauth2.googleapis.com/token', [
+            'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer', 'assertion' => "$head.$claim.".$b64($sig)]);
+        if (! $r->ok()) {
+            Mailbox::updateOrCreate(['email' => $mailbox], ['last_error' => 'delegation: '.substr($r->body(), 0, 300)]);
+            throw new RuntimeException("$mailbox: Google ne access nahi diya. Us domain ke Admin console mein service account ko Gmail ki permission do. (".substr($r->body(), 0, 150).')');
+        }
+        Mailbox::where('email', $mailbox)->whereNotNull('last_error')->update(['last_error' => null]);
+        return $r->json('access_token');
     }
 
     private function api(string $mailbox, string $method, string $path, array $q = [], ?array $body = null): array
