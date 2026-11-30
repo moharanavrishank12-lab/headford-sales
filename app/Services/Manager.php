@@ -288,13 +288,14 @@ class Manager
             Note::alert('high', "{$lead->label()} ne \${$lead->quoted_amount} approve kiya. Razorpay keys abhi nahi - invoice ruka hai.", $lead->id);
             return;
         }
-        $deposit = (float) round($lead->quoted_amount / 2);
+        // Quick Fix chhota kaam: poora 100% ek baar mein; baaki packages 50% pehle
+        $deposit = $lead->package === 'Quick Fix' ? (float) $lead->quoted_amount : (float) round($lead->quoted_amount / 2);
         if (! $lead->paylink_id) {
-            $l = $this->rzp->createLink($deposit, "HeadFord Interactive - {$lead->package} - 50% to start", $lead->id, $lead->name, $lead->email);
+            $l = $this->rzp->createLink($deposit, "HeadFord Interactive - {$lead->package} - ".($lead->package === 'Quick Fix' ? 'full payment' : '50% to start'), $lead->id, $lead->name, $lead->email);
             $lead->update(['paylink_id' => $l['id'], 'paylink_url' => $l['short_url'], 'paylink_amount' => $deposit]);
             Note::lead($lead->id, "Razorpay link bana: \$$deposit ({$l['id']})");
         }
-        $this->makeDraft($lead->fresh(), 'invoice', ['paylink' => $lead->fresh()->paylink_url, 'amount' => $deposit, 'what' => "50% deposit for {$lead->package}"]);
+        $this->makeDraft($lead->fresh(), 'invoice', ['paylink' => $lead->fresh()->paylink_url, 'amount' => $deposit, 'what' => $lead->package === 'Quick Fix' ? 'full payment for Quick Fix' : "50% deposit for {$lead->package}"]);
     }
 
     public function writePending(): int
@@ -394,7 +395,7 @@ class Manager
             ->whereNotIn('stage', ['Won', 'Lost', 'Unsubscribed', 'Not now', 'On hold', 'Archived (test)'])
             ->whereDoesntHave('drafts', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'held']))->get() as $lead) {
             try {
-                $this->makeDraft($lead, 'followup', $lead->stage === 'Invoice sent' && $lead->paylink_url ? ['paylink' => $lead->paylink_url, 'amount' => (float) $lead->paylink_amount, 'what' => "50% deposit for {$lead->package}", 'reminder' => true] : []);
+                $this->makeDraft($lead, 'followup', $lead->stage === 'Invoice sent' && $lead->paylink_url ? ['paylink' => $lead->paylink_url, 'amount' => (float) $lead->paylink_amount, 'what' => $lead->package === 'Quick Fix' ? 'full payment for Quick Fix' : "50% deposit for {$lead->package}", 'reminder' => true] : []);
                 $n++;
             } catch (ClaudeDown $e) {
                 Note::alert('high', 'Claude abhi kaam nahi kar raha - follow-ups ruke hain (Claude theek hote hi apne aap). Wajah: '.mb_substr($e->getMessage(), 0, 160));

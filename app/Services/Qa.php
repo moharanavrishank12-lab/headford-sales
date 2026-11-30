@@ -5,7 +5,8 @@ namespace App\Services;
 /** Har email bhejne se pehle niyam-check. Koi token nahi. */
 class Qa
 {
-    const PRICE_LIST = [1250, 450, 3500, 7500, 12000, 750, 1500, 1000, 250, 75];
+    // Naye daam (Nov 2026): Quick Fix 490, Starter 790 (2 x 395), Growth 1950, Rebuild 3900, Custom 6500+, Store Care 299, Growth Care 699, Ads 499, add-on 150, $40/ghanta
+    const PRICE_LIST = [490, 790, 395, 1950, 3900, 6500, 299, 699, 499, 150, 40];
 
     const NEVER_SAY = ['/\b25\s*(\+\s*)?years\b/i', '/\b15\s*years\b/i', '/10,?000\+?\s*websites/i', '/3,?000\+?\s*(shopify\s*)?stores/i',
         '/\btechmart\b/i', '/\bsanta clara\b/i', '/guarantee(d)?\s+\d+\s*%/i', '/first page in \d+/i', '/\b40-120\s*%/i',

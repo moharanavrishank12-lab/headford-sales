@@ -8,10 +8,10 @@ use App\Models\Lead;
 class Writer
 {
     const PACKAGES = [
-        ['max' => 50, 'name' => 'Starter Fix', 'price' => 1250, 'note' => 'or 3 payments of $450'],
-        ['max' => 150, 'name' => 'Growth Fix', 'price' => 3500, 'note' => '50% to start, 50% at launch'],
-        ['max' => 500, 'name' => 'Store Rebuild', 'price' => 7500, 'note' => '50% to start, 50% at launch; show Growth Fix ($3,500) as the cheaper option'],
-        ['max' => INF, 'name' => 'Custom Build', 'price' => 12000, 'note' => 'from $12,000; exact feature list after discovery; add Growth Care'],
+        ['max' => 50, 'name' => 'Starter Fix', 'price' => 790, 'note' => 'or 2 payments of $395; Quick Fix ($490, top 3 fixes) is the smaller first step if they hesitate'],
+        ['max' => 150, 'name' => 'Growth Fix', 'price' => 1950, 'note' => '50% to start, 50% at launch; show Starter Fix ($790) as the cheaper option'],
+        ['max' => 500, 'name' => 'Store Rebuild', 'price' => 3900, 'note' => '50% to start, 50% at launch; show Growth Fix ($1,950) as the cheaper option'],
+        ['max' => INF, 'name' => 'Custom Build', 'price' => 6500, 'note' => 'from $6,500; exact feature list after discovery; add Growth Care'],
     ];
 
     const TASKS = [
@@ -91,7 +91,7 @@ class Writer
         $leadAmounts = [];
         foreach ($messages->where('direction', 'in') as $m) foreach (Qa::amounts((string) $m->text) as $a) $leadAmounts[] = $a;
         foreach (Qa::PRICE_LIST as $p) $allowed[] = $p / 2;
-        array_push($allowed, 1350, 1750, 3750, 6000);
+        array_push($allowed, 640, 940, 2100, 1125); // package + $150 add-on (aur Growth deposit + add-on)
         if (! empty($extra['amount'])) $allowed[] = (float) $extra['amount'];
         $askedCall = (bool) preg_match('/\b(call|phone|zoom|meet|talk|speak)\b/i', $lastIn ? Text::newest($lastIn->text) : '');
         $ctx = ['kind' => $kind, 'leadAskedCall' => $askedCall, 'allowedAmounts' => $allowed, 'leadAmounts' => $leadAmounts, 'leadSite' => $lead->website,

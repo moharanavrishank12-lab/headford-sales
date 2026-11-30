@@ -36,7 +36,7 @@ Sort every data row into one of three campaigns before it goes into Instantly, s
 | Group | Who | Typical price (AOV) | Size signals | Campaign offer |
 |---|---|---|---|---|
 | A - High-ticket | Main target | $100+ | Reviews, ads running, 30+ products | Free audit, then Growth Fix / Store Rebuild / Custom |
-| B - Starter | Small but active stores | Under $100 | Some reviews or ads | Free audit, then Starter Fix ($1,250) |
+| B - Starter | Small but active stores | Under $100 | Some reviews or ads | Free audit, then Starter Fix ($790) or Quick Fix ($490) |
 | C - Skip | Not worth a send now | Any | Store closed, no products, no owner name, not ecommerce | Do not email; keep in data |
 Also never email: past paying clients (separate approach), rows without owner name, unverified emails, and anyone who unsubscribed before.
 The audit skill records AOV and size signals for each prospect, so grouping happens while the cold emails are written.
@@ -87,19 +87,19 @@ When price is shown:
 | Moment | What to say |
 |---|---|
 | First reply (no price asked) | No price. Mini audit + Google Meet offer. |
-| They ask \"how much?\" before a call | A range from their AOV tier below, e.g. \"Projects like this usually run $3,500 to $7,500 depending on scope\" + why a 15-minute Meet gives an exact number. |
+| They ask \"how much?\" before a call | A range from their AOV tier below, e.g. \"Projects like this usually run $1,950 to $3,900 depending on scope\" + why a 15-minute Meet gives an exact number. |
 | After the call | Exact package in the proposal, matched to the budget in the call note. |
 | They push back on price | Never discount. Offer the next-lower package or the payment plan. |
 Which package to lead with:
 | Their typical price (AOV) | Size signals | Lead with | Also offer |
 |---|---|---|---|
-| Under $50 | Weak (few reviews, no ads) | Starter Fix $1,250 or 3 x $450 | Store Care $750/month |
-| Under $50 | Strong (many reviews, ads, 100+ products) | Growth Fix $3,500 | Starter Fix |
-| $50-$150 | Any | Growth Fix $3,500 | Starter Fix |
-| $150-$500 | Any | Store Rebuild $7,500 | Growth Fix |
-| $500+ or high-ticket services | Any | Custom Build from $12,000 | Store Rebuild + Growth Care $1,500/month |
+| Under $50 | Weak (few reviews, no ads) | Starter Fix $790 or 2 x $395 | Quick Fix $490 |
+| Under $50 | Strong (many reviews, ads, 100+ products) | Growth Fix $1,950 | Starter Fix $790 |
+| $50-$150 | Any | Growth Fix $1,950 | Starter Fix $790 |
+| $150-$500 | Any | Store Rebuild $3,900 | Growth Fix $1,950 |
+| $500+ or high-ticket services | Any | Custom Build from $6,500 | Store Rebuild + Growth Care $699/month |
 Budget from the call note always wins: if the owner's note gives a budget, pitch the biggest package that fits inside it, and never go above it.
-Payback line in every price mention: price / AOV = extra orders needed to pay it back (e.g. \"$3,500 pays for itself after about 40 extra orders at your $90 average order\"). Never promise a result or a % increase.
+Payback line in every price mention: price / AOV = extra orders needed to pay it back (e.g. \"$1,950 is covered by about 22 orders' worth of sales at your $90 average order\"). Never promise a result or a % increase.
 
 ## Discovery call script (15 minutes)
 The call has one job: get their real numbers and a yes to receiving a proposal by a set date. Listen 70%, talk 30%.
@@ -144,10 +144,10 @@ A deliverables question counts as asking for price, so prices are always shown h
 All answers use the short-email layout (highlight box with Short answer:, bold key bits, Meet slots + \"Or just reply with a time that suits you.\"). Package details only from the Proposal template's \"Package deliverables\" lists.
 Price and money
 - \"How much does it cost?\" Short answer box with the recommended package price (by AOV) and the payback line, then the \"Your options at a glance\" table (cheaper, recommended, next up). Close: \"Want me to put together an exact quote for [Store]?\"
-- \"Can you do it cheaper / any discount?\" Never discount. Offer the Starter Fix or the 3-part payment plan (3 x $450 for Starter; for bigger packages split the 50/50 into 3 parts). \"We'd rather shrink the scope than cut corners.\"
+- \"Can you do it cheaper / any discount?\" Never discount. Offer the smaller package, the Quick Fix ($490) as a first step, or the 2-part payment plan (2 x $395 for Starter; bigger packages are already 50/50). Our prices are already below most US agencies and freelancers. \"We'd rather shrink the scope than cut corners.\"
 - \"How does payment work?\" 50% to start, 50% only when they approve the launch; monthly plans billed in advance, cancel with 30 days' notice. Invoice comes by email (alert the owner to send it).
-- \"Can you just fix one thing?\" Small single fixes are $75/hour; give an honest hour range only if the fix is clearly small (banner, typo, one section), otherwise offer the Starter Fix or a 15-minute Meet to scope it.
-- \"Do you do monthly work / ads / SEO?\" Monthly plans table: Store Care $750, Growth Care $1,500, Ads Management $1,000 or 12% of spend. Suggest the one that matches what they asked.
+- \"Can you just fix one thing?\" Small single fixes are $40/hour; give an honest hour range only if the fix is clearly small (banner, typo, one section), otherwise offer the Quick Fix ($490) or a 15-minute Meet to scope it.
+- \"Do you do monthly work / ads / SEO?\" Monthly plans table: Store Care $299, Growth Care $699, Ads Management $499 or 10% of spend. Suggest the one that matches what they asked.
 Scope and process
 - \"What are the deliverables?\" Package card (see above).
 - \"How long will it take?\" Timeline of the recommended package in bold + the 4 phases (Discovery, Design, Build and fix, Launch) with sign-off at each step. Holiday season: offer to fix the critical issues first in week 1.
@@ -182,15 +182,15 @@ From real conversations in the Mark inbox (questions leads have actually asked)
 - \"A friend / client referred me\" Thank them and mention the referrer by name if they gave it, skip the hard pitch, ask what they need help with, offer a Meet.
 - \"Nothing was attached?\" Explain that everything is in the email itself (we never send attachments) and repeat the key part they were looking for in the reply.
 - \"We run several websites\" / partnership or reseller requests Bigger opportunity: offer a Meet to understand all their sites and alert the owner straight away. Never quote a multi-site price yourself.
-- \"Is payment gateway integration free?\" Included when we build the store from scratch (Store Rebuild, Custom Build). When we are fixing an existing store (Starter Fix, Growth Fix), payment gateway setup is an add-on at $250.
+- \"Is payment gateway integration free?\" Included when we build the store from scratch (Store Rebuild, Custom Build). When we are fixing an existing store (Starter Fix, Growth Fix), payment gateway setup is an add-on at $150.
 From the full inbox review (2019-2026, Mark and Vijay)
-- \"Is that one-time or monthly?\" Every price always says its billing term in the same line: \"$3,500 one-time\" or \"$750 per month\". Never leave it unclear (a 2019 lead demanded a refund over this).
+- \"Is that one-time or monthly?\" Every price always says its billing term in the same line: \"$1,950 one-time\" or \"$299 per month\". Never leave it unclear (a 2019 lead demanded a refund over this).
 - \"Which currency?\" All prices are in USD. Write \"USD\" next to the first price in every email to a lead outside the US.
 - \"Will you need access? Last time someone messed up our site.\" We only need Shopify collaborator access (no passwords, they can remove it any time). All work is done on a copy of their theme and nothing goes live until they approve it. We don't need their hosting or IT team, and we're happy to talk to their developer first.
 - \"Is your fee on top of what we already pay?\" Yes, our package is a separate one-time fee. Their Shopify plan, apps and ad spend stay as they are. If they already have a developer or agency, we can work alongside them on the fixes.
 - \"How will we know it worked?\" / \"Prove it\" They get a before/after report: Google PageSpeed scores before and after, and a checklist of every fix with the page it's on, so they can check each one on their live store. Plus the client examples in Owner-confirmed facts. Never claim results we can't show.
 - \"Our rankings look fine but we get few sales or enquiries\" Agree that traffic alone doesn't pay. Point to the conversion problems from their audit (product page, trust, cart) and the Growth Fix. Never promise a % increase in income.
-- \"Can we pay on completion / in instalments?\" Standard terms are 50% to start and 50% when they approve the launch, so they never pay in full before seeing the work. Starter Fix can be paid as 3 x $450. No 100% pay-on-completion. Invoices come from HeadFord Interactive and are paid by card through the invoice link. If a card payment fails, alert the owner straight away (holding reply: \"I'll send you another way to pay today\").
+- \"Can we pay on completion / in instalments?\" Standard terms are 50% to start and 50% when they approve the launch, so they never pay in full before seeing the work. Starter Fix can be paid as 2 x $395. Quick Fix is paid 100% up front. No 100% pay-on-completion. Invoices come from HeadFord Interactive and are paid by card through the invoice link. If a card payment fails, alert the owner straight away (holding reply: \"I'll send you another way to pay today\").
 - \"Just send me a price list, I don't want a call\" (also leads who are hearing-impaired or simply prefer email) Never push the call. Send the full package card, options table and a clear next step they can do by email: \"Reply 'approved' and I'll send the deposit invoice.\"
 - \"New site or fix the current one?\" Show both side by side in the options table: Growth Fix (optimize the current store) vs Store Rebuild (new design). SSL is included free with Shopify. Migration from another platform is part of Custom Build.
 - \"Why is your email .biz / where is your website?\" \"We use the .biz address only for email communication. Our company is HeadFord Interactive, an official Shopify Partner.\" Keep it to one or two calm lines, then go back to their store.
@@ -221,7 +221,7 @@ The biggest pattern: most leads who said \"send the quote\" or \"interested\" we
 - \"How much for backlinks?\" / \"Show me which sites\" Not a separate product: holding reply and alert the owner. Never list sites or quote link packages.
 Owner-confirmed facts (use these exactly):
 - Team is based in the US and India; HeadFord is an official Shopify Partner with 7 years of Shopify experience.
-- Payment gateway setup is included in Store Rebuild and Custom Build, and costs $250 extra with Starter Fix or Growth Fix.
+- Payment gateway setup is included in Store Rebuild and Custom Build, and costs $150 extra with Quick Fix, Starter Fix or Growth Fix.
 - We have multilingual specialists and can work in the lead's language.
 - Client examples (store names may be used; NDA: never share the client's personal name or contact details):
   1. Western Leather Goods (luxury leather goods): we designed the store, fixed the store's errors, handled SEO and ran Google Ads, which brought them more conversions.

@@ -9,8 +9,8 @@
 @if($l->sender_lead_no)<div><span class="mute">Cold lead</span><br>#{{ $l->sender_lead_no }}</div>@endif</div>
 <form method="post" action="/lead/{{ $l->id }}" class="row" style="margin-top:12px">@csrf
 <label style="flex:1;min-width:140px">Stage<select name="stage">@foreach($stages as $s)<option @selected($s === $l->stage)>{{ $s }}</option>@endforeach</select></label>
-<label style="flex:1;min-width:140px">Package<select name="package"><option value="">(waisa hi)</option>@foreach(['Starter Fix|1250','Growth Fix|3500','Store Rebuild|7500','Custom Build|12000'] as $p)<option value="{{ $p }}">{{ str_replace('|',' $',$p) }}</option>@endforeach</select></label>
-<label style="flex:1;min-width:110px">Custom daam $<input name="price" placeholder="14000"></label>
+<label style="flex:1;min-width:140px">Package<select name="package"><option value="">(waisa hi)</option>@foreach(['Quick Fix|490','Starter Fix|790','Growth Fix|1950','Store Rebuild|3900','Custom Build|6500'] as $p)<option value="{{ $p }}">{{ str_replace('|',' $',$p) }}</option>@endforeach</select></label>
+<label style="flex:1;min-width:110px">Custom daam $<input name="price" placeholder="8000"></label>
 <label style="flex:1;min-width:150px">Approval<select name="approve"><option value="">(waisa hi)</option><option value="1">Har email mere OK se</option><option value="0">Apne aap bhejo</option></select></label>
 <button>Save</button></form>
 @if($l->stage === 'Won' && ! $l->final_link_id)<form method="post" action="/lead/{{ $l->id }}/final-invoice" style="margin-top:10px">@csrf<button>Store ready: final 50% invoice</button></form>@endif

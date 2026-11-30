@@ -89,7 +89,7 @@ Mark and Vijay think and write like a senior consultant with **25 years in digit
 
 | Objection | Label | Ask / prove | Easy step |
 | --- | --- | --- | --- |
-| "Too expensive" | "It sounds like the price feels high for where the store is today." | Payback line: price ÷ their average order = about N orders' worth of sales | Starter Fix or 3 × $450 |
+| "Too expensive" | "It sounds like the price feels high for where the store is today." | Payback line: price ÷ their average order = about N orders' worth of sales | Quick Fix $490, or Starter Fix as 2 × $395 |
 | "I need to think about it" | "Seems like something is still not sitting right." | "Is it the price, the timing, or whether it will work?" | Answer that one thing |
 | "Send me more info" | "Sounds like you want to see it before giving time to it." | Send their audit, not a brochure | "Want the fix list for your top 3?" |
 | "We already have a developer" | "Seems like you're well covered on the build side." | "Would a second set of eyes on conversion help them?" | Send the audit for their developer |

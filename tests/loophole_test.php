@@ -88,15 +88,15 @@ ok(($M->tick('parallel')['skipped'] ?? '') !== '', 'doosra check chal raha ho to
 $lock->release();
 
 echo "12. QA\n";
-$ctx = ['kind' => 'reply', 'allowedAmounts' => [], 'leadAmounts' => [500], 'leadSite' => 'shop.com', 'names' => ['Mark Woods', 'Mark'], 'allowedLinks' => []];
+$ctx = ['kind' => 'reply', 'allowedAmounts' => [], 'leadAmounts' => [610], 'leadSite' => 'shop.com', 'names' => ['Mark Woods', 'Mark'], 'allowedLinks' => []];
 $body = '<p>Thanks for the note about the cart page. I looked at it this morning and the shipping line only shows up at the very end, which makes people stop.</p>';
 ok(! Qa::check($body."<p><a href='https://evil.com'>see</a></p>", $ctx)['ok'], "single-quote link pakda");
 ok(! Qa::check($body.'<p>Visit www.evil.com for details</p>', $ctx)['ok'], 'text mein likha URL pakda');
 ok(Qa::check($body.'<p>On shop.com/cart the button is small.</p>', $ctx)['ok'], 'unki apni website ka zikr theek');
 ok(! Qa::check($body.'<p>Best,<br>Mark</p>', $ctx)['ok'], 'Claude ka apna sign-off pakda (do baar signature nahi)');
-$r = Qa::check($body.'<p>Sure, we can do it for $500.</p>', $ctx);
-ok($r['ok'] && $r['review'], 'lead ka amount ($500) = aapki approval');
-ok(! Qa::check($body.'<p>That would be $777.</p>', $ctx)['ok'], 'anjaan daam roka');
+$r = Qa::check($body.'<p>Sure, we can do it for $610.</p>', $ctx);
+ok($r['ok'] && $r['review'], 'lead ka amount ($610) = aapki approval');
+ok(! Qa::check($body.'<p>That would be $888.</p>', $ctx)['ok'], 'anjaan daam roka');
 
 echo "13. Header injection aur XSS\n";
 $raw = Mime::build(['from' => 'a@b.com', 'fromName' => 'Mark', 'to' => 'x@y.com', 'subject' => "Re: hi\r\nBcc: evil@z.com", 'text' => 't', 'html' => 'h', 'messageId' => '<1@b>']);
@@ -134,6 +134,19 @@ config(['sales.mode' => 'test']);
 $since = Kv::get('sender_since');
 Illuminate\Support\Facades\Artisan::call('sales:reset-test');
 ok(Lead::count() === 0 && TestMail::count() === 0 && Kv::get('sender_since') === $since, 'test reset: sab saaf, sender cursor bacha');
+echo "17b. Naye daam\n";
+ok(App\Services\Writer::pickPackage(40)['price'] === 790 && App\Services\Writer::pickPackage(100)['price'] === 1950 && App\Services\Writer::pickPackage(300)['price'] === 3900 && App\Services\Writer::pickPackage(900)['price'] === 6500, 'AOV ke hisaab se naye package daam');
+$qctx = ['kind' => 'proposal', 'allowedAmounts' => [], 'leadAmounts' => [], 'allowedLinks' => []];
+$pb = '<p>Thanks for the quick reply. I went through the cart and the product pages again this morning and wrote down what I would change first.</p>';
+ok(Qa::check($pb.'<p>Growth Fix is $1,950 one-time, or the Quick Fix at $490 as a first step.</p>', $qctx)['ok'], 'naye daam QA mein paas');
+ok(! Qa::check($pb.'<p>Growth Fix is $3,500 one-time.</p>', $qctx)['ok'], 'purana daam ($3,500) ab QA mein ruk jaata');
+$qf = Lead::create(['email' => 'qf@shopq.com', 'owner' => 'mark', 'stage' => 'Proposal sent', 'package' => 'Quick Fix', 'quoted_amount' => 490, 'needs_action' => 'invoice', 'last_in_at' => now()]);
+$M->writePending();
+ok((float) $qf->fresh()->paylink_amount === 490.0, 'Quick Fix ka invoice poora $490 (50% nahi)');
+$gf = Lead::create(['email' => 'gf@shopq.com', 'owner' => 'vijay', 'stage' => 'Proposal sent', 'package' => 'Growth Fix', 'quoted_amount' => 1950, 'needs_action' => 'invoice', 'last_in_at' => now()]);
+$M->writePending();
+ok((float) $gf->fresh()->paylink_amount === 975.0, 'Growth Fix ka invoice 50% = $975');
+
 echo "18. Claude band = koi lead fail nahi ginti\n";
 $c1 = Lead::create(['email' => 'c1@shopc.com', 'owner' => 'mark', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);
 $c2 = Lead::create(['email' => 'c2@shopc.com', 'owner' => 'vijay', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);
