@@ -226,6 +226,11 @@ class Learner
     public function hourly(): array
     {
         $out = ['harvest' => $this->harvest()];
+        // Leads pehle: Claude ki aaj ki limit ka 60% bhar gaya to padhai/sabak ruko, baaki sirf lead ke emails ke liye
+        if ($this->claude->callsToday() >= 0.6 * (int) config('sales.claude_max_calls_per_day')) {
+            Kv::set('learn_last', json_encode($out + ['paused' => 'aaj Claude ki limit leads ke liye bachai', 'at' => now()->toIso8601String()]));
+            return $out + ['paused' => 'aaj Claude ki limit leads ke liye bachai'];
+        }
         $last = Kv::get('reflect_at') ? \Carbon\Carbon::parse(Kv::get('reflect_at')) : null;
         if ((int) Kv::get('cases_since_reflect', 0) >= 5 || ! $last || $last->lt(now()->subHours(6))) {
             try { $out['reflect'] = $this->reflect(); } catch (ClaudeDown $e) { return $out + ['stopped' => $e->getMessage()]; } catch (Throwable $e) { $out['reflect'] = 'ERROR '.$e->getMessage(); }

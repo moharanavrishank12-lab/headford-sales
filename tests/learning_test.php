@@ -103,6 +103,12 @@ $req = Illuminate\Http\Request::create('/x', 'POST', ['subject' => 's', 'html' =
 app(\App\Http\Controllers\DashboardController::class)->edit($req, $dr);
 ok(($dr->fresh()->meta['orig_html'] ?? '') === '<p>Claude version</p>' && $dr->fresh()->html === '<p>Owner better version</p>', 'Claude ka asli draft + aapka version dono yaad');
 
+echo "7b. Leads pehle: limit ka 60% bhara = padhai ruki\n";
+Kv::set('claude_calls_'.now('Asia/Kolkata')->format('Ymd'), 250);
+$h = $L->hourly();
+ok(isset($h['paused']) && ! isset($h['study']), 'bhaari din: padhai ruki, lead emails ke liye limit bachi');
+Kv::set('claude_calls_'.now('Asia/Kolkata')->format('Ymd'), 0);
+
 echo "8. Raat ka poora chakkar + Claude band\n";
 $GLOBALS['claude_down'] = true;
 $n = $L->nightly();
