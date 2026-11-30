@@ -147,6 +147,21 @@ $gf = Lead::create(['email' => 'gf@shopq.com', 'owner' => 'vijay', 'stage' => 'P
 $M->writePending();
 ok((float) $gf->fresh()->paylink_amount === 975.0, 'Growth Fix ka invoice 50% = $975');
 
+echo "17c. Har deal email: pehle strategy, phir closer critic\n";
+$st = Lead::create(['email' => 'st@shopst.com', 'owner' => 'mark', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);
+App\Models\Message::create(['lead_id' => $st->id, 'direction' => 'in', 'kind' => 'reply', 'mailbox' => 'x', 'text' => 'Sounds expensive honestly.', 'at' => now()]);
+$p0 = count($GLOBALS['claude_prompts']);
+$GLOBALS['fake_review'] = ['score' => 5, 'why' => 'no clear ask', 'better_html' => '<p>It sounds like the price feels high for where the store is today. That is fair. The two fixes on your product page are what I would start with, and the smaller Starter Fix covers them.</p><p>Would it be a bad idea to start there?</p>'];
+$M->writePending();
+$ps = array_slice($GLOBALS['claude_prompts'], $p0);
+ok(str_starts_with($ps[0] ?? '', 'DEAL STRATEGIST') && collect($ps)->contains(fn ($x) => str_contains($x, 'DEAL STRATEGY (follow it)')) && collect($ps)->contains(fn ($x) => str_starts_with($x, 'CLOSER REVIEW')), 'strategist -> writer -> critic');
+ok(str_contains((string) $st->fresh()->drafts()->latest('id')->value('html'), 'Would it be a bad idea'), 'critic ka behtar version (QA paas) use hua');
+$GLOBALS['fake_review'] = ['score' => 4, 'why' => 'x', 'better_html' => '<p>Special deal: $999 today only, call me!</p>'];
+$st->drafts()->update(['status' => 'superseded']); $st->update(['needs_action' => 'reply']);
+$M->writePending();
+ok(! str_contains((string) $st->fresh()->drafts()->latest('id')->value('html'), '$999'), 'critic ka version QA fail = pehla (surakshit) draft hi');
+$GLOBALS['fake_review'] = null;
+
 echo "18. Claude band = koi lead fail nahi ginti\n";
 $c1 = Lead::create(['email' => 'c1@shopc.com', 'owner' => 'mark', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);
 $c2 = Lead::create(['email' => 'c2@shopc.com', 'owner' => 'vijay', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);

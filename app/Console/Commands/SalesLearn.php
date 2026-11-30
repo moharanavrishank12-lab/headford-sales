@@ -9,7 +9,7 @@ use Illuminate\Console\Command;
 class SalesLearn extends Command
 {
     protected $signature = 'sales:learn {--study= : sirf yeh topic padho (questions|objections|getting_yes|negotiation|closing|rapport|price_pitch|all)}';
-    protected $description = 'Sales dimaag ka roz ka seekhna';
+    protected $description = 'Sales dimaag ka seekhna (har ghante chalta hai)';
 
     public function handle(Learner $l): int
     {
@@ -21,7 +21,7 @@ class SalesLearn extends Command
             }
             return 0;
         }
-        $this->line(json_encode($l->nightly(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        $this->line(json_encode($l->hourly(), JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
         return 0;
     }
 }

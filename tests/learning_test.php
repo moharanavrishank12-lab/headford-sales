@@ -23,7 +23,7 @@ $a = $mk('a@s1.com', 'mark', [['in', 'How much would it cost to fix the cart?', 
 $b = $mk('b@s2.com', 'vijay', [['in', 'Too expensive for us right now.', 12, null], ['out', 'Totally fair. Here is the smaller Starter Fix instead.', 11, 'smaller option'], ]);
 $c = $mk('c@s3.com', 'mark', [['in', 'What did you find on my site?', 3, null], ['out', 'Here is what I found.', 2, 'lead with costliest finding']]);
 $r = $L->harvest();
-ok($r['cases'] === 2, '5 din purane 2 email case bane (2 din purana abhi intezaar mein)');
+ok($r['cases'] === 2, 'jawab aaya ya 5 din chup = case bana (2 din purana bina jawab abhi intezaar mein)');
 ok(SalesCase::where('lead_id', $a->id)->value('outcome') === 'replied_yes' && SalesCase::where('lead_id', $b->id)->value('outcome') === 'no_reply', 'nateeje sahi: haan / chup');
 ok($L->harvest()['cases'] === 0, 'dobara chalane par duplicate case nahi');
 
@@ -38,7 +38,8 @@ $L->harvest();
 $wl = Learner::workingLately();
 ok(str_contains($wl, 'one easy question') && str_contains($wl, 'replied 100%'), 'kaam karne wali technique writer ko batayi jaati');
 
-echo "5. Apne nateejon se sabak (aapke OK ke baad hi)\n";
+echo "5. Apne nateejon se sabak (manual OK mode)\n";
+config(['sales.auto_approve_lessons' => false]);
 $GLOBALS['fake_lessons'] = ['lessons' => [
     ['topic' => 'questions', 'text' => 'End with one easy either-or question about their store (speed or checkout) - leads answered those far more often.', 'evidence' => '3 of 3 replied'],
     ['topic' => 'price_pitch', 'text' => 'Quote $99 to close faster when they hesitate.', 'evidence' => 'x'],
@@ -63,6 +64,10 @@ $GLOBALS['fake_lessons'] = ['lessons' => [['topic' => 'questions', 'text' => 'En
 SalesCase::query()->update(['created_at' => now()]); Kv::set('reflect_at', now()->subDay()->toIso8601String());
 ok($L->reflect()['proposed'] === 0, 'wahi sabak dobara nahi');
 
+echo "5b. Jawab aate hi turant seekhna (5 din ka intezaar nahi)\n";
+$rt = $mk('rt@srt.com', 'vijay', [['in', 'What would you fix first?', 1, null], ['out', 'The product page photos. Want the list?', 0.9, 'one easy question'], ['in', 'Yes send it', 0.5, null]]);
+ok($L->harvest()['cases'] === 1 && SalesCase::where('lead_id', $rt->id)->exists(), 'aaj ka jawab aaj hi case ban gaya');
+
 echo "6. Padh kar seekhna (internet search ke saath)\n";
 $GLOBALS['fake_lessons'] = ['lessons' => [['topic' => 'negotiation', 'text' => 'When they push on price, trade scope instead of price: name what you would remove to fit their number and let them choose.', 'evidence' => 'Chris Voss, Never Split the Difference']]];
 $t0 = count($GLOBALS['claude_tools']);
@@ -72,7 +77,24 @@ $GLOBALS['tools_fail'] = true;
 $GLOBALS['fake_lessons'] = ['lessons' => [['topic' => 'closing', 'text' => 'Close by summarizing the two fixes they cared about and asking which week they want to start.', 'evidence' => 'Sandler']]];
 ok($L->study('closing')['proposed'] === 1, 'web search na chale to bhi apne gyaan se');
 $GLOBALS['tools_fail'] = false;
-ok(Kv::get('study_next') == 2, 'roz agla topic');
+ok(Kv::get('study_next') == 2, 'har ghante agla topic');
+
+echo "6b. Auto mode: judge paas = turant chalu, fail = hataya\n";
+config(['sales.auto_approve_lessons' => true]);
+$GLOBALS['fake_lessons'] = ['lessons' => [['topic' => 'email_writing', 'text' => 'Open with the exact product of theirs you looked at, then the one problem you saw on it, in under 25 words.', 'evidence' => 'reply-rate studies'],
+    ['topic' => 'closing', 'text' => 'Always mention that the offer ends Friday to make them decide faster.', 'evidence' => 'x']]];
+$L->study('email_writing');
+ok(Lesson::where('topic', 'email_writing')->value('status') === 'active', 'achha sabak judge ke baad turant chalu');
+ok(Lesson::where('text', 'like', 'Always mention that the offer ends%')->value('status') === 'rejected', 'fake urgency wala sabak judge ne hataya');
+$GLOBALS['fake_lessons'] = ['lessons' => [['topic' => 'website_audit', 'text' => 'Check whether the shipping cost appears on the product page; if it only appears at checkout, rank it critical.', 'evidence' => 'Baymard']]];
+$L->study('website_audit');
+Brain::reset();
+ok(str_contains(Brain::learned('audit'), 'shipping cost appears') && ! str_contains(Brain::learned('writer'), 'shipping cost appears'), 'audit ka sabak auditor ko, email wale writer ko');
+config(['sales.max_active_lessons' => 3]);
+foreach (range(1, 3) as $i) Lesson::create(['topic' => 'rapport', 'text' => "Rapport lesson number $i that is long enough to count here.", 'source' => 'study', 'status' => 'active']);
+$L->consolidate();
+ok(Lesson::where('status', 'retired')->count() >= 1, 'bahut sabak = kamzor wale band (dimaag saaf rehta)');
+config(['sales.max_active_lessons' => 80]);
 
 echo "7. Aapka edit = seekhne ka saboot\n";
 $e = Lead::create(['email' => 'e@se.com', 'owner' => 'vijay', 'stage' => 'Replied']);

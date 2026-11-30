@@ -82,11 +82,16 @@ class Brain
 
     public static function reset(): void { self::$c = null; }
 
+    public static function closerPlaybook(): string { return self::read('closer_playbook.md'); }
+    public static function auditPlaybook(): string { return self::read('audit_playbook.md'); }
+
     /** Aapke OK kiye hue sabak (seekhne ka system) - prompt mein jaate hain, HARD RULES hamesha upar */
-    public static function learned(): string
+    public static function learned(string $for = 'writer'): string
     {
         try {
-            $ls = \App\Models\Lesson::where('status', 'active')->orderBy('topic')->orderBy('id')->limit((int) config('sales.max_active_lessons', 60))->get();
+            $q = \App\Models\Lesson::where('status', 'active');
+            $for === 'audit' ? $q->where('topic', 'website_audit') : $q->where('topic', '!=', 'website_audit');
+            $ls = $q->orderBy('topic')->orderByDesc('id')->limit((int) config('sales.max_active_lessons', 80))->get();
         } catch (\Throwable $e) { return ''; }
         if ($ls->isEmpty()) return '';
         return "LEARNED LESSONS (approved by the owner from our own results and sales study; use the ones that fit this email; HARD RULES win if anything conflicts):\n"

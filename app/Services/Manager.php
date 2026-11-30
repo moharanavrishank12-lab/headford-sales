@@ -496,7 +496,7 @@ class Manager
         $res = [];
         foreach (['sender' => fn () => $this->bridge->pull(), 'waiting' => fn () => $this->remindWaiting(), 'inbox' => fn () => $this->pullInboxes(), 'sent' => fn () => $this->pullSent(),
             'write' => fn () => $this->writePending(), 'send' => fn () => $this->sendApproved(), 'followups' => fn () => $this->followups(),
-            'payments' => fn () => $this->checkPayments(), 'send2' => fn () => $this->sendApproved(), 'owner' => fn () => app(OwnerMail::class)->run()] as $k => $fn) {
+            'payments' => fn () => $this->checkPayments(), 'learn' => fn () => app(Learner::class)->harvest(), 'send2' => fn () => $this->sendApproved(), 'owner' => fn () => app(OwnerMail::class)->run()] as $k => $fn) {
             try { $res[$k] = $fn(); }
             catch (Throwable $e) { $res[$k] = 'ERROR '.$e->getMessage(); Note::alert(in_array($k, ['inbox', 'sender'], true) ? 'high' : 'normal', "Step \"$k\" fail: ".mb_substr($e->getMessage(), 0, 300)); }
         }

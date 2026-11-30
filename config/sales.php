@@ -9,7 +9,7 @@ return [
     // Claude API - sirf likhne ke liye. Koi samjhauta nahi: Opus.
     'claude_key' => env('CLAUDE_API_KEY'),
     'claude_model' => env('CLAUDE_MODEL', 'claude-opus-5-5'),
-    'claude_max_calls_per_day' => (int) env('CLAUDE_MAX_CALLS_PER_DAY', 150),
+    'claude_max_calls_per_day' => (int) env('CLAUDE_MAX_CALLS_PER_DAY', 400), // har email ~3 calls (strategist + likhna + critic) + har ghante padhai
 
     // Google OAuth (har mailbox alag "Allow") - Mark, Vijay, alerts
     // Sender wali service account JSON (domain-wide delegation). Yeh ho to mailboxes ko "Connect" nahi karna padta.
@@ -113,9 +113,10 @@ return [
     'existing_clients' => ['westernleathergoods', 'aleezaparis', 'janefinds', 'shearpolice', 'rocciaroba', 'rivercroc', 'octavehigher', 'elkgrovenotary'],
 
     // Seekhne ka system: naye sabak aapke OK ke baad hi (true = apne aap active, khatra: lead galat cheez sikha sakta hai)
-    'auto_approve_lessons' => (bool) env('SALES_AUTO_APPROVE_LESSONS', false),
-    'daily_study' => (bool) env('SALES_DAILY_STUDY', true),      // roz raat ek sales topic internet se padhna
-    'max_active_lessons' => 60,
+    // Naye sabak: ek "judge" (Claude) HARD RULES aur quality jaanchta hai, paas = turant chalu (aap Dimaag page par kabhi bhi Band kar sako)
+    'auto_approve_lessons' => (bool) env('SALES_AUTO_APPROVE_LESSONS', true),
+    'study_enabled' => (bool) env('SALES_STUDY', true),            // har ghante ek topic internet se padhna
+    'max_active_lessons' => 80,
     'approve_first_n_leads' => (int) env('APPROVE_FIRST_N', 5),
     'followup_days' => [2, 5, 10],
     'send_window_et' => [450, 1230],                          // 7:30 AM - 8:30 PM New York (minutes)

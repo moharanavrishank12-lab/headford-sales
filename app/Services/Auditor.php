@@ -106,7 +106,8 @@ class Auditor
             if (! $pcAudit) throw $e;
             $facts = ['base' => self::base($site), 'source' => 'Lead Manager Chrome audit (server was blocked)', 'pc_audit' => $pcAudit];
         }
-        $static = 'You are the Website Auditor for HeadFord Interactive (Shopify agency). Judge a prospect\'s store the way a US shopper would, and pick what costs this store sales. Use only what the facts show. Quote exact text you saw when useful. Never guess revenue. If the facts are thin, return fewer findings rather than inventing. If facts.currency is not USD, set aov_used to null and never write those prices with a $ sign.';
+        $static = 'You are the Website Auditor for HeadFord Interactive (Shopify agency). Judge a prospect\'s store the way a US shopper would, and pick what costs this store sales. Use only what the facts show. Quote exact text you saw when useful. Never guess revenue. If the facts are thin, return fewer findings rather than inventing. If facts.currency is not USD, set aov_used to null and never write those prices with a $ sign.'
+            ."\n\nAUDIT METHOD:\n".Brain::auditPlaybook().(($al = Brain::learned('audit')) ? "\n\n$al" : '');
         $user = "Lead context: ".($context ?: 'none')."\n\nFACTS (JSON):\n".mb_substr(json_encode($facts), 0, 14000)
             ."\n\nReturn JSON: {\"store_name\": string, \"strength\": \"one genuine strength\", \"findings\": [{\"title\": short, \"detail\": \"what the shopper sees, with the exact page\", \"shopper_thinks\": \"one line\", \"priority\": \"critical|medium|low\", \"quick_win\": true|false}], \"aov_used\": number|null}\nGive 3 to 7 findings, most costly first.";
         return ['facts' => $facts, 'result' => $this->claude->askJson($static, $user, 'audit')];

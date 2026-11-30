@@ -21,7 +21,11 @@ function fakeWorld(): void
             $user = $req['messages'][0]['content']; $GLOBALS['claude_prompts'][] = $user; $GLOBALS['claude_systems'][] = $req['system'][0]['text'] ?? '';
             $GLOBALS['claude_tools'][] = $req['tools'] ?? null;
             if (! empty($req['tools']) && ! empty($GLOBALS['tools_fail'])) return Http::response(['error' => ['message' => 'tools: unknown tool type']], 400);
-            if (str_contains($user, 'Find at most 4 NEW') || str_contains($user, 'Study this sales skill')) {
+            if (str_starts_with($user, 'DEAL STRATEGIST')) return Http::response(['content' => [['type' => 'text', 'text' => json_encode(['stage' => 'evaluating', 'real_concern' => 'value', 'next_commitment' => 'reply to one question', 'technique' => 'label + calibrated question', 'points' => ['x']])]], 'usage' => []]);
+            if (str_starts_with($user, 'CLOSER REVIEW')) return Http::response(['content' => [['type' => 'text', 'text' => json_encode($GLOBALS['fake_review'] ?? ['score' => 9, 'why' => 'good', 'better_html' => ''])]], 'usage' => []]);
+            if (str_starts_with($user, 'LESSON JUDGE')) { preg_match_all('/#(\d+) /', $user, $ids); return Http::response(['content' => [['type' => 'text', 'text' => json_encode(['decisions' => array_map(fn ($i) => ['id' => (int) $i, 'keep' => ! str_contains($user, "#$i [closing] Always mention") , 'why' => 'ok'], $ids[1])])]], 'usage' => []]); }
+            if (str_starts_with($user, 'LESSON CLEANUP')) { preg_match_all('/#(\d+) /', $user, $ids); return Http::response(['content' => [['type' => 'text', 'text' => json_encode(['retire' => array_slice(array_map('intval', $ids[1]), 0, 3)])]], 'usage' => []]); }
+            if (str_contains($user, 'Find at most 4 NEW') || str_contains($user, 'Study this')) {
                 $j = $GLOBALS['fake_lessons'] ?? ['lessons' => []];
                 return Http::response(['content' => [['type' => 'text', 'text' => json_encode($j)]], 'usage' => []]);
             }

@@ -3,6 +3,6 @@
 use Illuminate\Support\Facades\Schedule;
 
 // Cloudways Cron (har minute):  php artisan schedule:run
-// Raat 11 baje IST: dimaag ka seekhna (apne nateeje + ek sales topic)
-Schedule::command('sales:learn')->dailyAt('17:30')->withoutOverlapping(120)->onOneServer();
+// Har ghante: dimaag ka seekhna (naye nateeje + zaroorat ho to sabak + ek topic ki padhai)
+Schedule::command('sales:learn')->hourlyAt(17)->withoutOverlapping(55)->onOneServer();
 Schedule::command('sales:tick')->everyFiveMinutes()->withoutOverlapping(30)->onOneServer();
