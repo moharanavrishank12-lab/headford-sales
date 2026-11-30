@@ -59,19 +59,19 @@ class Qa
         // Links: har tarah ke href (", ', bina quote) + text mein likhe URL
         preg_match_all('/href\s*=\s*["\']?([^"\'\s>]+)/i', $html, $lm);
         $allowedLinks = $ctx['allowedLinks'] ?? [];
+        $host = fn ($u) => preg_replace('#^www\.#', '', strtolower((string) parse_url(preg_match('#^https?://#i', $u) ? $u : "https://$u", PHP_URL_HOST)));
+        $allowedHosts = array_filter(array_unique(array_map($host, $allowedLinks)));
         foreach ($lm[1] as $url) {
-            $ok = false;
-            foreach ($allowedLinks as $a) if (str_starts_with($url, $a)) $ok = true;
+            $ok = preg_match('#^https?://#i', $url) && in_array($host($url), $allowedHosts, true);
             if (! $ok) $p[] = "Link not allowed: $url";
         }
         preg_match_all('#\b(?:https?://|www\.)[^\s<>"\')]+#i', $text, $um);
         $site = strtolower(preg_replace('#^www\.#', '', (string) ($ctx['leadSite'] ?? '')));
         foreach ($um[0] as $url) {
             $u = strtolower(rtrim($url, '.,;:!?'));
-            $ok = false;
-            foreach ($allowedLinks as $a) if (str_starts_with($u, strtolower($a))) $ok = true;
-            $host = preg_replace('#^www\.#', '', (string) parse_url(preg_match('#^https?://#', $u) ? $u : "https://$u", PHP_URL_HOST));
-            if ($site && ($host === $site || str_ends_with($host, ".$site"))) $ok = true; // unki apni website ka zikr theek
+            $h = $host($u);
+            $ok = in_array($h, $allowedHosts, true);
+            if ($site && ($h === $site || str_ends_with($h, ".$site"))) $ok = true; // unki apni website ka zikr theek
             if (! $ok) $p[] = "Web address not allowed in the email: $u";
         }
         $kind = $ctx['kind'] ?? 'reply';

@@ -3,6 +3,7 @@ require __DIR__.'/boot.php';
 use App\Models\{Lead, Draft, TestMail, Alert, Message};
 use App\Services\{Manager, TestMailPort, Kv};
 fakeWorld();
+config(['sales.ai_approval' => false]); // yeh file manual-approval raasta jaanchti hai; AI approver loophole_test mein
 $M = app(Manager::class);
 $past = fn () => Draft::where('status', 'approved')->update(['send_after' => now()->subMinute()]);
 

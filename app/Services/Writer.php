@@ -97,7 +97,7 @@ class Writer
         if (! empty($extra['amount'])) $allowed[] = (float) $extra['amount'];
         $askedCall = (bool) preg_match('/\b(call|phone|zoom|meet|talk|speak)\b/i', $lastIn ? Text::newest($lastIn->text) : '');
         $ctx = ['kind' => $kind, 'leadAskedCall' => $askedCall, 'allowedAmounts' => $allowed, 'leadAmounts' => $leadAmounts, 'leadSite' => $lead->website,
-            'names' => array_filter([$c['name'], explode(' ', $c['name'])[0]]), 'allowedLinks' => ! empty($extra['paylink']) ? [$extra['paylink']] : []];
+            'names' => array_filter([$c['name'], explode(' ', $c['name'])[0]]), 'allowedLinks' => array_merge(! empty($extra['paylink']) ? [$extra['paylink']] : [], config('sales.portfolio_links', []))];
 
         // 1. DEAL STRATEGIST: pehle socho - lead asal mein kya keh raha hai, deal kis stage par hai, agla chhota "haan" kya hai
         $deal = in_array($kind, ['reply', 'handoff', 'proposal', 'followup', 'meet', 'audit'], true);

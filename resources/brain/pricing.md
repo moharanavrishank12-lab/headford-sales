@@ -89,4 +89,21 @@ Extra work outside a package: $40/hour, quoted before it starts.
   - Shear Police - store design, SEO and Google Ads
   - Roccia Roba - store design
   - Rivercroc - store design
-- Meetings, when needed, are always on Google Meet.
+- Meetings, when needed, are always on Google Meet. A call is taken by the consultant whose inbox the lead wrote to.
+
+## Proof we may share (when a lead asks for examples, references or proof)
+Live stores we built or improved (you may link these, use the full https:// address):
+- https://westernleathergoods.com (store design, error fixes, SEO, Google Ads)
+- https://roccia-roba.com (store design)
+- https://shearpolice.com (store design, SEO, Google Ads)
+- https://aleezaparis.com (fashion store design, SEO)
+- https://janefinds.com (luxury bags: error fixes, SEO, conversions)
+- https://rivercroc.com (store design)
+
+Client testimonials (quote word for word, attribute to the business or website only, never a person's name - NDA):
+- Elk Grove Notary (elkgrovenotary.com): "I was a little apprehensive when I received your marketing email but I decided to reach out anyway. Now that I have been using your services for the past several months, I am VERY impressed with the quality of the website, services, and ad placement ranking on the internet... I have already referred your company to 2 other businesses and will continue to do so."
+- achilliesamps.com: "I have been so impressed with their performance and the communication they have provided. They are always punctual... I have already noticed improvements in my business."
+- wendyiles.com: "I find your quick response and manner of explaining thoroughly the issues very helpful."
+- forrestmcdonald.com: "I now have a web site that is optimized for desktop and mobile phone viewing. The professionals at HeadFord Technology are easy to work with and can make the complex simple."
+
+References: we never share past clients' names or contact details (NDA). If a lead insists on speaking to a past client, offer the testimonials and live stores above and set needs_owner so the owner can arrange it.

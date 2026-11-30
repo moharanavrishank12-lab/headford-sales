@@ -162,6 +162,39 @@ $M->writePending();
 ok(! str_contains((string) $st->fresh()->drafts()->latest('id')->value('html'), '$999'), 'critic ka version QA fail = pehla (surakshit) draft hi');
 $GLOBALS['fake_review'] = null;
 
+echo "17d. AI Approver (aapki jagah)\n";
+config(['sales.ai_approval' => true]);
+$ap = Lead::create(['email' => 'ap@shopap.com', 'owner' => 'vijay', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now(), 'approve_required' => true]);
+App\Models\Message::create(['lead_id' => $ap->id, 'direction' => 'in', 'kind' => 'reply', 'mailbox' => 'x', 'text' => 'What would you fix first?', 'at' => now()]);
+$M->writePending();
+$dd = $ap->fresh()->drafts()->latest('id')->first();
+ok($dd->status === 'approved' && str_contains((string) $dd->qa_notes, 'AI Approver: OK'), 'pehli leads ka email: AI Approver ne paas kiya, aapka intezaar nahi');
+$GLOBALS['fake_approve'] = ['approve' => false, 'why' => 'promises a deadline we cannot be sure of'];
+$dd->update(['status' => 'superseded']); $ap->update(['needs_action' => 'reply']);
+$M->writePending();
+$dd = $ap->fresh()->drafts()->latest('id')->first();
+ok($dd->status === 'held' && Alert::where('lead_id', $ap->id)->where('text', 'like', '%deadline we cannot%')->exists(), 'Approver ne roka = held + aapko wajah ke saath alert');
+$GLOBALS['fake_approve'] = null;
+$iv = Lead::create(['email' => 'iv@shopiv.com', 'owner' => 'mark', 'stage' => 'Proposal sent', 'package' => 'Growth Fix', 'quoted_amount' => 1500, 'needs_action' => 'invoice', 'last_in_at' => now()]);
+$M->writePending();
+ok($iv->fresh()->drafts()->latest('id')->value('status') === 'held', 'daam price list se kam ($1,500 < $1,950) = invoice roka (discount nahi)');
+$iv2 = Lead::create(['email' => 'iv2@shopiv.com', 'owner' => 'mark', 'stage' => 'Proposal sent', 'package' => 'Growth Fix', 'quoted_amount' => 1950, 'needs_action' => 'invoice', 'last_in_at' => now()]);
+$M->writePending();
+ok($iv2->fresh()->drafts()->latest('id')->value('status') === 'approved', 'sahi invoice ($975, link sahi) = apne aap approved');
+
+echo "17e. Call alert: jiski ID, wahi call; aapko alert\n";
+TestMailPort::inbound('vijay.test@headford.local', 'caller@shopcall.com', 'Dan', 'Re: q', 'Can we hop on a quick call this week?');
+$M->pullInboxes();
+ok(Alert::where('level', 'high')->where('text', 'like', 'CALL:%Vijay%vijay.test@headford.local%')->exists(), 'CALL alert: Vijay ki ID par aaya, Vijay lega');
+
+echo "17f. Kaam dikhane ke links + testimonials\n";
+$pc = ['kind' => 'reply', 'allowedAmounts' => [], 'leadAmounts' => [], 'allowedLinks' => config('sales.portfolio_links')];
+$pb = '<p>Happy to show you real work. Here are two stores we built that are live right now, so you can click around them on your phone.</p>';
+ok(Qa::check($pb.'<p><a href="https://westernleathergoods.com">Western Leather Goods</a> and www.roccia-roba.com</p>', $pc)['ok'], 'portfolio links jaa sakte');
+ok(! Qa::check($pb.'<p><a href="https://randomagency.com">ours</a></p>', $pc)['ok'], 'koi aur link ab bhi ruka');
+ok(str_contains(App\Services\Brain::pricing(), 'very impressed') === false && str_contains(App\Services\Brain::pricing(), 'VERY impressed') && ! str_contains(App\Services\Brain::pricing(), 'Johnny'), 'testimonials dimaag mein, client ka naam nahi (NDA)');
+config(['sales.ai_approval' => false]);
+
 echo "18. Claude band = koi lead fail nahi ginti\n";
 $c1 = Lead::create(['email' => 'c1@shopc.com', 'owner' => 'mark', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);
 $c2 = Lead::create(['email' => 'c2@shopc.com', 'owner' => 'vijay', 'stage' => 'Replied', 'needs_action' => 'reply', 'last_in_at' => now()]);

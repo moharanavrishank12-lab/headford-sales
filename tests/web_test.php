@@ -3,6 +3,7 @@ require __DIR__.'/boot.php';
 use Illuminate\Http\Request;
 use App\Models\Lead;
 fakeWorld();
+config(['sales.ai_approval' => false]);
 $cookies = [];
 function hit($m, $uri, $data = []) {
     global $cookies;

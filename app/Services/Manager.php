@@ -181,7 +181,11 @@ class Manager
             if ($action === 'close') $upd['stage'] = 'Lost';
             elseif (in_array($lead->stage, ['Proposal sent', 'Invoice sent'], true)) $upd['stage'] = 'Negotiation';
             elseif (in_array($lead->stage, ['Not now', 'Lost', 'Unsubscribed', 'On hold'], true)) { $upd['stage'] = 'Replied'; Note::lead($lead->id, "Lead ne dobara likha; \"{$lead->stage}\" se wapas khula"); }
-            if ($action === 'meet') { $upd['meet_requested'] = true; Note::alert('high', "{$lead->label()} baat karna chahte hain. Aapke 7 PM-1 AM IST (= 8:30 AM-2:30 PM New York) mein do Google Meet time chuno aur ".config("sales.consultants.{$lead->owner}.name").' ke mailbox se bhejo. Tab tak system email se jawab de raha hai.', $lead->id); }
+            if ($action === 'meet') {
+                $who = config("sales.consultants.{$lead->owner}.name"); $box = self::mailboxOf($lead->owner);
+                $upd['meet_requested'] = true;
+                Note::alert('high', "CALL: {$lead->label()} ($lead->email) $who se baat karna chahte hain ($box par). Unke shabd: \"".mb_substr($fresh, 0, 200)."\". Call $who lega - Google Meet ke 2 time (8:30 AM-2:30 PM New York = 7 PM-1 AM IST) $box se bhejo. System ne email se jawab de diya hai.", $lead->id);
+            }
         }
         if ($action !== 'ignore_auto') $lead->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']);
         $lead->update($upd);
@@ -266,13 +270,21 @@ class Manager
         $w = $this->writer->write($lead, $real, $audit, $extra);
         $review = $w['qa']['review'] ?? [];
         $status = ! $w['qa']['ok'] ? 'held' : (($real === 'invoice' || $lead->review_next || $review || ($lead->approve_required && $real !== 'weekly')) ? 'pending' : 'approved');
+        $approverNote = '';
+        // Aapke OK ki jagah AI Approver (Sales Director) - paas = turant approved; fail = held + aapko alert
+        if ($status === 'pending' && config('sales.ai_approval')) {
+            $flags = array_merge($review, $lead->review_next ? ['lead attached a file or wrote something unclear - we cannot see attachments'] : [], $lead->approve_required ? ['one of our first live leads - extra care'] : []);
+            $ap = app(Approver::class)->review($lead, $real, $w, $extra, $flags);
+            $status = $ap['ok'] ? 'approved' : 'held';
+            $approverNote = ($ap['ok'] ? 'AI Approver: OK - ' : 'AI Approver ne roka: ').$ap['why'];
+        }
         if ($lead->review_next) $lead->update(['review_next' => false]);
         $lead->drafts()->create(['kind' => $real, 'subject' => $w['subject'], 'html' => $w['html'], 'text' => $w['text'], 'status' => $status,
-            'qa_notes' => implode("\n", array_merge($w['qa']['problems'], array_map(fn ($x) => "Dekh lo: $x", $review))), 'technique' => $w['technique'],
+            'qa_notes' => implode("\n", array_filter(array_merge($w['qa']['problems'], array_map(fn ($x) => "Dekh lo: $x", $review), [$approverNote]))), 'technique' => $w['technique'],
             'meta' => ['pkg' => ['name' => $w['pkg']['name'], 'price' => $w['pkg']['price']], 'payback' => $w['payback']] + ($extra['meta'] ?? []),
             'send_after' => Clock::humanSendTime($real)]);
         Note::lead($lead->id, "Draft $real likha ($status)");
-        if ($status === 'held') Note::alert('high', "{$lead->label()} ka email QA ne roka: {$w['qa']['problems'][0]}", $lead->id);
+        if ($status === 'held') Note::alert('high', "{$lead->label()} ka email roka gaya: ".($w['qa']['problems'][0] ?? $approverNote).' - dashboard par dekho (Approve / Dobara likho)', $lead->id);
         if ($status === 'pending') Note::alert('normal', "Approval chahiye: {$lead->label()} ($real)", $lead->id);
         return $status;
     }
