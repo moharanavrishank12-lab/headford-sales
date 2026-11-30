@@ -121,7 +121,8 @@ return [
     'ai_approval' => (bool) env('SALES_AI_APPROVAL', true),
     // Kaam dikhane ke liye ye links emails mein ja sakte hain (QA inhe allow karta hai)
     'portfolio_links' => ['https://westernleathergoods.com', 'https://www.westernleathergoods.com', 'https://roccia-roba.com', 'https://www.roccia-roba.com', 'https://shearpolice.com', 'https://www.shearpolice.com',
-        'https://aleezaparis.com', 'https://www.aleezaparis.com', 'https://janefinds.com', 'https://www.janefinds.com', 'https://rivercroc.com', 'https://www.rivercroc.com', 'https://elkgrovenotary.com', 'https://www.elkgrovenotary.com'],
+        'https://aleezaparis.com', 'https://www.aleezaparis.com', 'https://janefinds.com', 'https://www.janefinds.com', 'https://rivercroc.com', 'https://www.rivercroc.com', 'https://elkgrovenotary.com', 'https://www.elkgrovenotary.com',
+        'https://westernlovers.com', 'https://www.westernlovers.com', 'https://mcaffeine.com', 'https://www.mcaffeine.com', 'https://bellavitaorganic.com', 'https://www.bellavitaorganic.com'],
     'approve_first_n_leads' => (int) env('APPROVE_FIRST_N', 5),
     'followup_days' => [2, 5, 10],
     'send_window_et' => [450, 1230],                          // 7:30 AM - 8:30 PM New York (minutes)

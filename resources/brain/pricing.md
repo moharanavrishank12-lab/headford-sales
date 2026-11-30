@@ -99,6 +99,9 @@ Live stores we built or improved (you may link these, use the full https:// addr
 - https://aleezaparis.com (fashion store design, SEO)
 - https://janefinds.com (luxury bags: error fixes, SEO, conversions)
 - https://rivercroc.com (store design)
+- https://westernlovers.com (Shopify store)
+- https://mcaffeine.com (Shopify store, large D2C brand)
+- https://bellavitaorganic.com (Shopify store, large D2C brand)
 
 Client testimonials (quote word for word, attribute to the business or website only, never a person's name - NDA):
 - Elk Grove Notary (elkgrovenotary.com): "I was a little apprehensive when I received your marketing email but I decided to reach out anyway. Now that I have been using your services for the past several months, I am VERY impressed with the quality of the website, services, and ad placement ranking on the internet... I have already referred your company to 2 other businesses and will continue to do so."
