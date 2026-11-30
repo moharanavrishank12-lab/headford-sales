@@ -42,17 +42,36 @@ class Qa
         if (empty($ctx['leadAskedCall'])) foreach (self::CALL_PUSH as $re) if (preg_match($re, $text)) $p[] = "Pushes a phone call or shows a phone number ($re)";
         if (preg_match('/<img|<script|<iframe|<form|<object|<embed|\son\w+\s*=|javascript:/i', $html)) $p[] = 'Contains images, scripts or active code';
 
-        $allowed = array_map(fn ($n) => round((float) $n, 2), array_merge(self::PRICE_LIST, $ctx['allowedAmounts'] ?? []));
+        $review = [];
+        $near = function (float $a, array $list): bool {
+            foreach ($list as $x) if (abs($x - $a) < 0.01 || ($a >= 100 && abs($x - $a) / $a < 0.02)) return true;
+            return false;
+        };
+        $ours = array_map(fn ($n) => round((float) $n, 2), array_merge(self::PRICE_LIST, $ctx['allowedAmounts'] ?? []));
+        $leads = array_map(fn ($n) => round((float) $n, 2), $ctx['leadAmounts'] ?? []);
         foreach (self::amounts($text) as $a) {
-            $near = false;
-            foreach ($allowed as $x) if (abs($x - $a) < 0.01 || ($a >= 100 && abs($x - $a) / $a < 0.02)) { $near = true; break; }
-            if (! $near) $p[] = "Dollar amount \${$a} is not on the price list or in the lead's own numbers";
+            if ($near($a, $ours)) continue;
+            // Lead ka apna likha amount (jaise "$500 budget"): theek ho sakta hai, par kahin hum uske daam par haan to nahi keh rahe - aap dekho
+            if ($near($a, $leads)) { $review[] = "Email mein lead ka bataya amount \${$a} hai - check karo ki hum us daam par haan nahi keh rahe"; continue; }
+            $p[] = "Dollar amount \${$a} is not on the price list or in the lead's own numbers";
         }
-        preg_match_all('/href="([^"]+)"/i', $html, $lm);
+        // Links: har tarah ke href (", ', bina quote) + text mein likhe URL
+        preg_match_all('/href\s*=\s*["\']?([^"\'\s>]+)/i', $html, $lm);
+        $allowedLinks = $ctx['allowedLinks'] ?? [];
         foreach ($lm[1] as $url) {
             $ok = false;
-            foreach ($ctx['allowedLinks'] ?? [] as $a) if (str_starts_with($url, $a)) $ok = true;
+            foreach ($allowedLinks as $a) if (str_starts_with($url, $a)) $ok = true;
             if (! $ok) $p[] = "Link not allowed: $url";
+        }
+        preg_match_all('#\b(?:https?://|www\.)[^\s<>"\')]+#i', $text, $um);
+        $site = strtolower(preg_replace('#^www\.#', '', (string) ($ctx['leadSite'] ?? '')));
+        foreach ($um[0] as $url) {
+            $u = strtolower(rtrim($url, '.,;:!?'));
+            $ok = false;
+            foreach ($allowedLinks as $a) if (str_starts_with($u, strtolower($a))) $ok = true;
+            $host = preg_replace('#^www\.#', '', (string) parse_url(preg_match('#^https?://#', $u) ? $u : "https://$u", PHP_URL_HOST));
+            if ($site && ($host === $site || str_ends_with($host, ".$site"))) $ok = true; // unki apni website ka zikr theek
+            if (! $ok) $p[] = "Web address not allowed in the email: $u";
         }
         $kind = $ctx['kind'] ?? 'reply';
         $words = count(preg_split('/\s+/', $text));
@@ -62,8 +81,12 @@ class Qa
         $maxQ = in_array($kind, ['reply', 'audit', 'handoff'], true) ? 3 : 2;
         if ($q > $maxQ) $p[] = "Too many questions ($q); one email, one ask";
         if (preg_match('/\[(name|store|price|date|client|bracket)[^\]]*\]/i', $text)) $p[] = 'Template placeholder left in the email';
+        // System khud signature lagata hai: Claude ne bhi "Best, Mark" likh diya to do baar sign-off (bot jaisa)
+        $tail = mb_strtolower(implode("\n", array_slice(array_values(array_filter(array_map('trim', explode("\n", $text)), 'strlen')), -2)));
+        if (preg_match('/^(best|thanks|cheers|regards|warm regards|kind regards|sincerely|talk soon|all the best)\b[,!.]*$/m', $tail)) $p[] = 'Ends with a sign-off; the system adds the sign-off and signature, remove it';
+        foreach ($ctx['names'] ?? [] as $nm) if ($nm && preg_match('/^'.preg_quote(mb_strtolower($nm), '/').'\b/m', $tail)) $p[] = 'Ends with a name; the system adds the signature, remove it';
         if ($needsOwner) $p[] = 'Writer says the owner must confirm: '.$needsOwner;
 
-        return ['ok' => ! $p, 'problems' => array_values(array_unique($p))];
+        return ['ok' => ! $p, 'problems' => array_values(array_unique($p)), 'review' => array_values(array_unique($review))];
     }
 }

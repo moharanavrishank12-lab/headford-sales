@@ -88,12 +88,14 @@ class Writer
         if ($lead->aov) array_push($allowed, (float) $lead->aov, round($lead->aov), round($lead->aov) * 10, round($lead->aov) * 20, round($lead->aov * 10), round($lead->aov * 20));
         if ($audit) foreach (Qa::amounts(json_encode($audit)) as $a) $allowed[] = $a;
         foreach (($audit['facts']['prices_all'] ?? []) as $p) $allowed[] = (float) $p;
-        foreach ($messages->where('direction', 'in') as $m) foreach (Qa::amounts((string) $m->text) as $a) $allowed[] = $a;
+        $leadAmounts = [];
+        foreach ($messages->where('direction', 'in') as $m) foreach (Qa::amounts((string) $m->text) as $a) $leadAmounts[] = $a;
         foreach (Qa::PRICE_LIST as $p) $allowed[] = $p / 2;
         array_push($allowed, 1350, 1750, 3750, 6000);
         if (! empty($extra['amount'])) $allowed[] = (float) $extra['amount'];
         $askedCall = (bool) preg_match('/\b(call|phone|zoom|meet|talk|speak)\b/i', $lastIn ? Text::newest($lastIn->text) : '');
-        $ctx = ['kind' => $kind, 'leadAskedCall' => $askedCall, 'allowedAmounts' => $allowed, 'allowedLinks' => ! empty($extra['paylink']) ? [$extra['paylink']] : []];
+        $ctx = ['kind' => $kind, 'leadAskedCall' => $askedCall, 'allowedAmounts' => $allowed, 'leadAmounts' => $leadAmounts, 'leadSite' => $lead->website,
+            'names' => array_filter([$c['name'], explode(' ', $c['name'])[0]]), 'allowedLinks' => ! empty($extra['paylink']) ? [$extra['paylink']] : []];
 
         $feedback = ''; $out = []; $qa = ['ok' => false, 'problems' => []];
         for ($attempt = 1; $attempt <= 2; $attempt++) {

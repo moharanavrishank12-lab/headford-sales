@@ -33,26 +33,35 @@ class DashboardController extends Controller
     {
         $ip = 'login:'.$r->ip();
         if (Cache::get($ip, 0) >= 5) return back()->with('msg', '5 galat koshish. 15 minute baad.');
+        if (Cache::get('login:all', 0) >= 30) return back()->with('msg', 'Bahut galat koshishein - 1 ghante ke liye login band.'); // alag-alag IP se bhi andaza lagana band
         if ($r->session()->get('pw_ok')) {
             $code = $r->session()->get('login_code');
+            if ((int) $r->session()->get('login_code_at') < time() - 600) { $r->session()->forget(['pw_ok', 'login_code']); return redirect('/login')->with('msg', 'Code purana ho gaya (10 min). Dobara password daalo.'); }
             if ($code && hash_equals((string) $code, trim((string) $r->input('code')))) {
                 $r->session()->forget(['pw_ok', 'login_code']); $r->session()->regenerate(); $r->session()->put('hs_ok', true);
                 return redirect('/');
             }
-            Cache::put($ip, Cache::get($ip, 0) + 1, 900);
+            Cache::put($ip, Cache::get($ip, 0) + 1, 900); Cache::put('login:all', Cache::get('login:all', 0) + 1, 3600);
             return back()->with('msg', 'Code galat');
         }
         $pw = (string) config('sales.dashboard_password');
         if (strlen($pw) < 10 || ! hash_equals($pw, (string) $r->input('password'))) {
-            Cache::put($ip, Cache::get($ip, 0) + 1, 900);
+            Cache::put($ip, Cache::get($ip, 0) + 1, 900); Cache::put('login:all', Cache::get('login:all', 0) + 1, 3600);
             return back()->with('msg', 'Password galat');
         }
         $alertsConnected = config('sales.mode') === 'live' && (GmailMailPort::serviceAccount() || Mailbox::where('email', strtolower(config('sales.alerts_mailbox')))->whereNotNull('refresh_token')->exists());
         if (! $alertsConnected) { $r->session()->regenerate(); $r->session()->put('hs_ok', true); return redirect('/'); }
         $code = (string) random_int(100000, 999999);
-        $r->session()->put('pw_ok', true); $r->session()->put('login_code', $code);
-        $mail->send(OwnerMail::sender(), ['fromName' => config('sales.alerts_name'), 'to' => config('sales.owner_email'), 'subject' => "Sales dashboard login code: $code",
-            'text' => "Aapka login code: $code (agar aapne login nahi kiya to password badlo)", 'html' => "<p>Aapka login code: <b>$code</b></p><p>Agar aapne login nahi kiya to dashboard password badlo.</p>"]);
+        try {
+            $mail->send(OwnerMail::sender(), ['fromName' => config('sales.alerts_name'), 'to' => config('sales.owner_email'), 'subject' => "Sales dashboard login code: $code",
+                'text' => "Aapka login code: $code (10 minute chalega; agar aapne login nahi kiya to password badlo)", 'html' => "<p>Aapka login code: <b>$code</b> (10 minute chalega)</p><p>Agar aapne login nahi kiya to dashboard password badlo.</p>"]);
+        } catch (\Throwable $e) {
+            // Gmail kaam nahi kar raha: aap bahar na atko - sirf password se andar, aur yeh khatra alert mein
+            Note::alert('high', 'Login code email nahi gaya ('.mb_substr($e->getMessage(), 0, 120).'). Sirf password se login hua - Gmail jaanch karo.');
+            $r->session()->regenerate(); $r->session()->put('hs_ok', true);
+            return redirect('/')->with('msg', 'Login code email nahi ja paya - sirf password se andar. Mailbox jaanch karo.');
+        }
+        $r->session()->put('pw_ok', true); $r->session()->put('login_code', $code); $r->session()->put('login_code_at', time());
         return redirect('/login')->with('msg', 'Code '.config('sales.owner_email').' par bheja');
     }
 
@@ -124,6 +133,9 @@ class DashboardController extends Controller
         if (isset($u['quoted_amount']) && $lead->paylink_id && $lead->stage !== 'Won') $u += ['paylink_id' => null, 'paylink_url' => null, 'paylink_amount' => null];
         if (in_array($u['stage'] ?? '', ['Won', 'Lost', 'Unsubscribed', 'Not now', 'On hold'], true)) $u['next_followup_at'] = null;
         if (($u['stage'] ?? '') === 'On hold') $u['needs_action'] = null;
+        if (in_array($u['stage'] ?? '', ['Lost', 'Unsubscribed', 'Not now', 'On hold'], true)) { // band ki to jaane wale drafts bhi ruk jaayein
+            $lead->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']); $u['needs_action'] = null;
+        }
         if (($u['stage'] ?? '') === 'Won' && ! $lead->won_at) $u['won_at'] = now();
         if ($lead->needs_action === 'owner' && isset($u['quoted_amount']) && in_array($lead->stage, ['Proposal sent', 'Negotiation'], true)) $u['needs_action'] = 'invoice';
         $lead->update($u);

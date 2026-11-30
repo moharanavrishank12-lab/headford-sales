@@ -86,7 +86,9 @@ class GmailMailPort implements MailPort
 
     public function list(string $mailbox, string $folder, int $days = 3, int $max = 100): array
     {
-        $q = ($folder === 'sent' ? 'in:sent' : 'in:inbox -from:me')." newer_than:{$days}d";
+        // inbox: Mark ne padh ke archive kar diya ho tab bhi mile (sirf inbox nahi, saare aaye hue mail; spam/trash Gmail khud chhodta hai)
+        $q = ['sent' => 'in:sent', 'spam' => 'in:spam'][$folder] ?? '-from:me -in:sent -in:drafts -in:chats';
+        $q .= " newer_than:{$days}d";
         $out = []; $page = null;
         do {
             $r = $this->api($mailbox, 'GET', '/messages', array_filter(['q' => $q, 'maxResults' => min(100, $max), 'pageToken' => $page]));
@@ -115,13 +117,30 @@ class GmailMailPort implements MailPort
 
     public function get(string $mailbox, string $id): array
     {
-        $m = $this->api($mailbox, 'GET', "/messages/$id", ['format' => 'full']);
+        return self::normalize($this->api($mailbox, 'GET', "/messages/$id", ['format' => 'full']));
+    }
+
+    public function thread(string $mailbox, string $threadId): array
+    {
+        $t = $this->api($mailbox, 'GET', "/threads/$threadId", ['format' => 'full']);
+        return array_map(fn ($m) => self::normalize($m), $t['messages'] ?? []);
+    }
+
+    private static function addr(string $s): string
+    {
+        return strtolower(preg_match('/<([^>]+)>/', $s, $x) ? $x[1] : trim($s, " \t\"'"));
+    }
+
+    private static function normalize(array $m): array
+    {
         $acc = ['text' => '', 'html' => '', 'att' => 0];
         self::parts($m['payload'] ?? [], $acc);
         $from = (string) self::header($m, 'From');
-        $fromEmail = strtolower(preg_match('/<([^>]+)>/', $from, $x) ? $x[1] : trim($from));
+        $fromEmail = self::addr($from);
         $fromName = trim(preg_replace('/<[^>]+>/', '', $from), " \"'");
-        $to = array_map(fn ($s) => strtolower(preg_match('/<([^>]+)>/', $s, $y) ? $y[1] : trim($s)), preg_split('/,\s*/', (string) self::header($m, 'To')));
+        // To + Cc, naam mein comma ho tab bhi sahi (sirf email address nikalo)
+        preg_match_all('/[A-Za-z0-9._%+\'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/', (string) self::header($m, 'To').','.(string) self::header($m, 'Cc'), $tm);
+        $to = array_values(array_unique(array_map('strtolower', $tm[0])));
         return ['id' => $m['id'], 'threadId' => $m['threadId'] ?? null, 'from' => $fromEmail, 'fromName' => $fromName, 'to' => $to,
             'subject' => (string) self::header($m, 'Subject'), 'text' => $acc['text'] ?: Text::htmlToText($acc['html']), 'html' => $acc['html'],
             'messageId' => (string) self::header($m, 'Message-ID'), 'inReplyTo' => self::header($m, 'In-Reply-To'),

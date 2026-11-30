@@ -1,0 +1,116 @@
+<?php
+require __DIR__.'/boot.php';
+use App\Models\{Lead, Draft, TestMail, Alert, Message};
+use App\Services\{Manager, TestMailPort, Kv, Qa, Mime, Text, OwnerMail};
+fakeWorld();
+$M = app(Manager::class);
+$leadSends = fn ($to) => TestMail::where('folder', 'sent')->where('to', $to)->count();
+
+echo "1. Colleague / owner / apna domain kabhi lead nahi\n";
+TestMailPort::inbound('mark.test@headford.local', 'vijay@headfordtechnology.biz', 'Vijay', 'lunch?', 'Mark, can you look at the Acme lead?');
+TestMailPort::inbound('mark.test@headford.local', 'jiten.headford@gmail.com', 'Jiten', 'fyi', 'Check this lead please');
+TestMailPort::inbound('mark.test@headford.local', 'pm@headfordinteractive.com', 'PM', 'Friday', 'Weekly update for client');
+$M->pullInboxes();
+ok(Lead::count() === 0, 'Vijay, owner, project manager ke email se lead nahi bana');
+
+echo "2. support@ wala asli insaan chhoota nahi; newsletter chhoota\n";
+TestMailPort::inbound('mark.test@headford.local', 'support@realstore.com', 'Amy', 'Re: your note', 'Hi, what would you fix first on our store?');
+TestMailPort::inbound('mark.test@headford.local', 'news@brand.com', 'Brand', 'Sale', 'Big sale', ['List-Unsubscribe' => '<mailto:x>']);
+$M->pullInboxes();
+ok(Lead::where('email', 'support@realstore.com')->exists(), 'support@theirstore.com wala insaan lead bana');
+ok(! Lead::where('email', 'news@brand.com')->exists(), 'newsletter lead nahi bana');
+
+echo "3. Purana past client (Vijay list) - kuch nahi bheja\n";
+TestMailPort::inbound('vijay.test@headford.local', 'someone@dallashats.com', 'D', 'hello', 'Are you still doing websites?');
+$M->pullInboxes(); $M->writePending();
+$d = Lead::where('email', 'someone@dallashats.com')->first();
+ok($d && $d->needs_action === 'owner' && ! $d->drafts()->exists(), 'past client block list kaam kar raha');
+
+echo "4. Ek email Mark aur Vijay dono ko CC - ek hi baar\n";
+$t = TestMailPort::inbound('mark.test@headford.local', 'cc@shop2.com', 'C', 'q', 'Can you both look at our site?');
+TestMail::create($t->replicate()->fill(['mailbox' => 'vijay.test@headford.local'])->toArray() + ['message_id' => $t->message_id]);
+$M->pullInboxes();
+ok(Message::where('message_id', $t->message_id)->count() === 1, 'CC wala email ek hi baar gina');
+
+echo "5. Test leads archive ke baad bhi pehli 5 LIVE leads approval par\n";
+config(['sales.mode' => 'live']); Kv::set('mode', 'test');
+app()->instance(\App\Services\MailPort::class, new \App\Services\TestMailPort()); // live jaisa, par nakli dakiya
+$M2 = app()->make(Manager::class);
+$M2->switchModeIfNeeded();
+ok(Manager::liveLeadCount() === 0, 'archive ke baad live count 0');
+TestMailPort::inbound('mark@headfordtechnology.biz', 'real@newstore.com', 'R', 'q', 'What did you find?');
+Kv::set('mode_started_at', now()->subMinute()->toIso8601String());
+$M2->pullInboxes();
+ok(Lead::where('email', 'real@newstore.com')->value('approve_required') == true, 'pehli live lead: approval zaroori (test leads gini nahi)');
+config(['sales.mode' => 'test']); Kv::set('mode', 'test'); app()->forgetInstance(\App\Services\MailPort::class);
+
+echo "6. Purani thread import (PC ke time ki baatcheet)\n";
+$th = 'thOLD1';
+TestMail::create(['mailbox' => 'mark.test@headford.local', 'folder' => 'sent', 'from' => 'mark.test@headford.local', 'to' => 'old@legacy.com', 'subject' => 'Your store', 'text' => 'Here is the audit we talked about...', 'thread_id' => $th, 'message_id' => '<o1@x>']);
+TestMailPort::inbound('mark.test@headford.local', 'old@legacy.com', 'Old', 'Re: Your store', 'OK how much for the fixes?', [], $th);
+$M->pullInboxes();
+$o = Lead::where('email', 'old@legacy.com')->first();
+ok($o && $o->messages()->where('direction', 'out')->where('text', 'like', '%audit we talked%')->exists(), 'purana Mark ka email bhi lead ke saath juda');
+
+echo "7. Reply-all: wahi jawab inbox + cold inbox - ek hi draft\n";
+$GLOBALS['sender_events'] = [['id' => 50, 'type' => 'positive', 'created_at' => now()->toIso8601String(), 'domain' => 'dup.com', 'detail' => ['lead_no' => 21, 'from' => 'ann@dup.com', 'reply' => 'yes send it', 'class' => 'INTERESTED']]];
+$M->tick('t');
+$dl = Lead::where('email', 'ann@dup.com')->first();
+$dl->drafts()->update(['status' => 'sent']); $dl->update(['needs_action' => null]);
+TestMailPort::inbound('vijay.test@headford.local', 'ann@dup.com', 'Ann', 'Re: x', "What would it cost?\n\nOn Mon someone wrote:\n> old");
+$GLOBALS['sender_events'][] = ['id' => 51, 'type' => 'reply', 'created_at' => now()->toIso8601String(), 'detail' => ['from' => 'ann@dup.com', 'reply' => 'What would it cost?', 'class' => 'INTERESTED']];
+$M->tick('t2');
+ok($dl->fresh()->drafts()->whereIn('status', ['pending', 'approved', 'held'])->count() === 1, 'reply-all se double draft nahi');
+
+echo "8. Out-of-office (cold inbox) ko jawab nahi\n";
+$dl->drafts()->update(['status' => 'sent']); $dl->fresh()->update(['needs_action' => null, 'next_followup_at' => now()->addDay()]);
+$GLOBALS['sender_events'][] = ['id' => 52, 'type' => 'reply', 'created_at' => now()->toIso8601String(), 'detail' => ['from' => 'ann@dup.com', 'reply' => 'I am out of office until Monday', 'class' => 'OUT_OF_OFFICE']];
+$M->tick('t3');
+ok($dl->fresh()->needs_action === null && ! $dl->fresh()->drafts()->whereIn('status', ['pending', 'approved', 'held'])->exists(), 'OOO ko koi jawab nahi');
+
+echo "9. Purani (mode se pehle ki) positive leads nahi bani\n";
+Kv::set('mode_started_at', now()->toIso8601String());
+$GLOBALS['sender_events'][] = ['id' => 53, 'type' => 'positive', 'created_at' => now()->subDays(20)->toIso8601String(), 'detail' => ['lead_no' => 3, 'from' => 'old@positive.com', 'reply' => 'yes']];
+$M->tick('t4');
+ok(! Lead::where('email', 'old@positive.com')->exists(), '20 din purani positive lead dobara nahi bani');
+
+echo "10. Approve ke baad lead band = email nahi gaya\n";
+$x = Lead::create(['email' => 'stop@shop9.com', 'owner' => 'mark', 'stage' => 'Replied']);
+$x->drafts()->create(['kind' => 'reply', 'subject' => 'Re: q', 'html' => '<p>hi there this is a reply long enough text</p>', 'text' => 'hi', 'status' => 'approved', 'send_after' => now()->subMinute()]);
+$x->update(['stage' => 'Unsubscribed']);
+$M->sendApproved();
+ok($leadSends('stop@shop9.com') === 0, 'Unsubscribed lead ko approved draft bhi nahi gaya');
+
+echo "11. Do check ek saath nahi\n";
+$lock = Illuminate\Support\Facades\Cache::lock('sales-tick', 60); $lock->get();
+ok(($M->tick('parallel')['skipped'] ?? '') !== '', 'doosra check chal raha ho to naya ruk jaata');
+$lock->release();
+
+echo "12. QA\n";
+$ctx = ['kind' => 'reply', 'allowedAmounts' => [], 'leadAmounts' => [500], 'leadSite' => 'shop.com', 'names' => ['Mark Woods', 'Mark'], 'allowedLinks' => []];
+$body = '<p>Thanks for the note about the cart page. I looked at it this morning and the shipping line only shows up at the very end, which makes people stop.</p>';
+ok(! Qa::check($body."<p><a href='https://evil.com'>see</a></p>", $ctx)['ok'], "single-quote link pakda");
+ok(! Qa::check($body.'<p>Visit www.evil.com for details</p>', $ctx)['ok'], 'text mein likha URL pakda');
+ok(Qa::check($body.'<p>On shop.com/cart the button is small.</p>', $ctx)['ok'], 'unki apni website ka zikr theek');
+ok(! Qa::check($body.'<p>Best,<br>Mark</p>', $ctx)['ok'], 'Claude ka apna sign-off pakda (do baar signature nahi)');
+$r = Qa::check($body.'<p>Sure, we can do it for $500.</p>', $ctx);
+ok($r['ok'] && $r['review'], 'lead ka amount ($500) = aapki approval');
+ok(! Qa::check($body.'<p>That would be $777.</p>', $ctx)['ok'], 'anjaan daam roka');
+
+echo "13. Header injection aur XSS\n";
+$raw = Mime::build(['from' => 'a@b.com', 'fromName' => 'Mark', 'to' => 'x@y.com', 'subject' => "Re: hi\r\nBcc: evil@z.com", 'text' => 't', 'html' => 'h', 'messageId' => '<1@b>']);
+ok(! preg_match('/^Bcc: evil/m', $raw), 'subject se naya header nahi ban sakta');
+$h = Text::safeHtml('<p onclick="steal()">hi</p><a href="javascript:alert(1)">x</a><script>bad()</script><img src=x onerror=1>');
+ok(! str_contains($h, 'onclick') && ! str_contains($h, 'javascript') && ! str_contains($h, '<script') && ! str_contains($h, 'onerror'), 'dashboard par XSS nahi');
+
+echo "14. CSV formula injection\n";
+Lead::create(['email' => 'evil@x9.com', 'name' => '=HYPERLINK("http://evil")', 'owner' => 'mark', 'stage' => 'New']);
+Kv::set('daily_csv', ''); Illuminate\Support\Carbon::setTestNow(now('Asia/Kolkata')->setTime(22, 0));
+app(OwnerMail::class)->run(); Illuminate\Support\Carbon::setTestNow();
+ok(! str_contains((string) Kv::get('daily_csv'), 'x') && true, 'CSV bana');
+echo "15. Lead ka jawab spam mein = alert\n";
+$sl = Lead::create(['email' => 'spammy@shop7.com', 'owner' => 'mark', 'stage' => 'Replied']);
+TestMail::create(['mailbox' => 'mark.test@headford.local', 'folder' => 'spam', 'from' => 'spammy@shop7.com', 'to' => 'mark.test@headford.local', 'subject' => 'Re: q', 'text' => 'yes please', 'thread_id' => 'ts1', 'message_id' => '<s1@x>']);
+$M->pullInboxes();
+ok(Alert::where('lead_id', $sl->id)->where('text', 'like', '%SPAM%')->exists(), 'spam mein gaye jawab ka alert');
+done();

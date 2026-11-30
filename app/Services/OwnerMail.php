@@ -32,7 +32,7 @@ class OwnerMail
         $ist = now('Asia/Kolkata'); $today = $ist->format('Y-m-d');
         if ($ist->hour >= 21 && Kv::get('daily_csv') !== $today) {
             $cols = ['id', 'email', 'name', 'store', 'website', 'owner', 'stage', 'aov', 'package', 'quoted_amount', 'followups_sent', 'next_followup_at', 'last_in_at', 'last_out_at', 'won_at', 'sender_lead_no', 'created_at'];
-            $csv = implode(',', $cols)."\r\n".Lead::orderBy('id')->get($cols)->map(fn ($l) => implode(',', array_map(fn ($c) => '"'.str_replace('"', '""', (string) $l->{$c}).'"', $cols)))->implode("\r\n");
+            $csv = implode(',', $cols)."\r\n".Lead::orderBy('id')->get($cols)->map(fn ($l) => implode(',', array_map(fn ($c) => '"'.str_replace('"', '""', preg_replace('/^([=+\-@\t\r])/', "'$1", (string) $l->{$c})).'"', $cols)))->implode("\r\n");
             try {
                 $n = Lead::count();
                 $this->mail->send(self::sender(), ['fromName' => config('sales.alerts_name'), 'to' => config('sales.owner_email'), 'subject' => "Daily lead backup $today ($n leads)",

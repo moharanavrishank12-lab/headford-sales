@@ -24,7 +24,9 @@ class Manager
         'price' => '/\b(price|pricing|cost|quote|proposal|package|deliverables?|how much|budget|estimate)\b/i',
         'audit' => "/\b(audit|what('| i)s wrong|what issues|which errors|what errors|show me|send (it|the report|the audit))\b/i",
     ];
-    const SYSTEM_SENDER = '/^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounce|notifications?|notify|newsletter|news|alerts?|updates?|marketing|billing|invoice|receipts?|support)[@+.-]/i';
+    const SYSTEM_SENDER = '/^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?|notify|newsletters?)[@+.-]/i';
+    // In naamon se insaan bhi likh sakta hai (support@theirstore.com): tabhi chhodo jab mail bulk/automatic ho
+    const SOFT_SENDER = '/^(news|alerts?|updates?|marketing|billing|invoices?|receipts?|support|hello|team)[@+.-]/i';
     const SYSTEM_DOMAIN = '/@(.*\.)?(shopify\.com|google\.com|facebookmail\.com|instantly\.ai|stripe\.com|razorpay\.com|paypal\.com|linkedin\.com|mailchimp\.com|klaviyo\.com|amazonses\.com)$/i';
     const STAGE_AFTER = ['handoff' => null, 'audit' => 'Audit sent', 'reply' => null, 'meet' => null, 'proposal' => 'Proposal sent', 'invoice' => 'Invoice sent', 'close' => 'Lost', 'welcome' => 'Won', 'weekly' => 'Won', 'followup' => null];
 
@@ -36,8 +38,29 @@ class Manager
         return strtolower(config('sales.mode') === 'live' ? $c['email'] : $c['test_email']);
     }
 
+    /** Live leads (test rehearsal wali archived leads nahi gini jaati) - "pehli 5 leads approval" isi se */
+    public static function liveLeadCount(): int
+    {
+        return Lead::where('stage', '!=', 'Archived (test)')->count();
+    }
+
+    /** Hamara apna aadmi / domain (colleague, owner, project manager) - kabhi lead nahi */
+    public static function isInternal(string $email): bool
+    {
+        $email = strtolower($email);
+        if ($email === strtolower((string) config('sales.owner_email'))) return true;
+        $d = Text::domainOf($email);
+        foreach (config('sales.internal_domains', []) as $x) if ($d === $x || str_ends_with($d, ".$x")) return true;
+        return false;
+    }
+
     public static function isExistingClient(string $email, ?string $website): bool
     {
+        $e = strtolower($email); $d = Text::domainOf($e);
+        foreach (config('sales.past_clients_block', []) as $x) {
+            $x = strtolower(trim($x));
+            if ($x !== '' && ($x[0] === '@' ? $d === substr($x, 1) || str_ends_with($d, '.'.substr($x, 1)) : $e === $x)) return true;
+        }
         $d = Text::domainOf($email); $w = strtolower(preg_replace('/^www\./', '', (string) $website));
         foreach (config('sales.existing_clients') as $x) {
             $x = strtolower($x);
@@ -53,22 +76,42 @@ class Manager
     {
         $ours = array_map(fn ($o) => self::mailboxOf($o), array_keys(config('sales.consultants')));
         $ours[] = strtolower(config('sales.alerts_mailbox'));
-        $since = Kv::get('mode_started_at');
+        $since = Kv::get('mode_started_at') ? \Carbon\Carbon::parse(Kv::get('mode_started_at')) : null;
         $n = 0;
         foreach (array_keys(config('sales.consultants')) as $owner) {
             $box = self::mailboxOf($owner);
-            foreach (array_reverse($this->mail->list($box, 'inbox', 3, 200)) as $item) {
+            foreach (array_reverse($this->mail->list($box, 'inbox', 7, 300)) as $item) {
                 $ext = "$box:{$item['id']}";
                 if (Message::where('ext_id', $ext)->exists() || Kv::get("seen:$ext")) continue;
                 $m = $this->mail->get($box, $item['id']);
-                $skip = in_array($m['from'], $ours, true)
-                    || ($since && $m['date'] && $m['date']->toIso8601String() < $since)
+                $known = Lead::where('email', $m['from'])->exists();
+                $bulk = $m['listUnsubscribe'] || preg_match('/bulk|list|junk/i', (string) $m['precedence']);
+                $skip = in_array($m['from'], $ours, true) || self::isInternal($m['from'])
+                    || ($since && $m['date'] && $m['date']->lt($since))
                     || collect(config('sales.cold_domains'))->contains(fn ($cd) => str_ends_with($m['from'], "@$cd") || str_ends_with($m['from'], ".$cd"))
-                    || preg_match(self::SYSTEM_SENDER, $m['from']) || preg_match(self::SYSTEM_DOMAIN, $m['from']) || $m['listUnsubscribe'] || preg_match('/bulk|list|junk/i', $m['precedence']);
+                    || ! filter_var($m['from'], FILTER_VALIDATE_EMAIL)
+                    || (! $known && (preg_match(self::SYSTEM_SENDER, $m['from']) || preg_match(self::SYSTEM_DOMAIN, $m['from']) || $bulk
+                        || (preg_match(self::SOFT_SENDER, $m['from']) && ($bulk || $m['autoSubmitted']))));
+                // Ek hi email Mark aur Vijay dono ko (CC) aaya: ek hi baar
+                if (! $skip && $m['messageId'] && Message::where('message_id', $m['messageId'])->where('direction', 'in')->exists()) $skip = true;
                 if ($skip) { Kv::set("seen:$ext", 1); continue; }
                 $this->ingest($owner, $box, $ext, $m);
                 $n++;
             }
+        }
+        // Spam mein kisi hamari lead ka jawab? - aapko turant batao (system spam se jawab nahi deta)
+        foreach (array_keys(config('sales.consultants')) as $owner) {
+            $box = self::mailboxOf($owner);
+            try {
+                foreach ($this->mail->list($box, 'spam', 7, 50) as $item) {
+                    if (Kv::get("spam:$box:{$item['id']}")) continue;
+                    Kv::set("spam:$box:{$item['id']}", 1);
+                    $m = $this->mail->get($box, $item['id']);
+                    if ($l = Lead::where('email', $m['from'])->where('stage', '!=', 'Archived (test)')->first()) {
+                        Note::alert('high', "{$l->label()} ka email $box ke SPAM mein gaya. Gmail mein \"Not spam\" dabao - phir system jawab dega.", $l->id);
+                    }
+                }
+            } catch (Throwable $e) { /* spam check zaroori nahi */ }
         }
         return $n;
     }
@@ -81,7 +124,7 @@ class Manager
             $dom = Text::domainOf($email);
             $same = $dom && ! in_array($dom, Text::FREE_MAIL, true) ? Lead::where('email', 'like', "%@$dom")->orderBy('id')->first() : null;
             $site = Text::guessWebsite($email, $body);
-            $approve = Lead::count() < config('sales.approve_first_n_leads');
+            $approve = self::liveLeadCount() < config('sales.approve_first_n_leads');
             $lead = Lead::create(['email' => $email, 'name' => $m['fromName'] ?: null, 'website' => $site, 'store' => $site ? explode('.', $site)[0] : null,
                 'owner' => $same?->owner ?? $owner, 'stage' => 'New', 'approve_required' => $same ? true : $approve,
                 'thread_subject' => preg_replace('/^(re|fwd?):\s*/i', '', $m['subject']), 'thread_id' => $m['threadId']]);
@@ -91,7 +134,16 @@ class Manager
             Note::alert('normal', "$email ne ".config("sales.consultants.$owner.name").' ko likha, lekin lead '.config("sales.consultants.{$lead->owner}.name").' ki hai. Wahin rakha.', $lead->id);
         }
         if (! $lead->website && ($w = Text::guessWebsite($email, $body))) $lead->update(['website' => $w, 'store' => $lead->store ?: explode('.', $w)[0]]);
+        if ($lead->wasRecentlyCreated && $m['threadId']) $this->importThread($lead, $box, $m['threadId'], $m['id']);
+        // Wahi jawab cold inbox (sender) se pehle hi aa chuka? (reply-all) - record karo, dobara kaam nahi
+        $dupOfCold = $lead->messages()->where('direction', 'in')->where('mailbox', '!=', $box)->where('at', '>=', now()->subDays(3))->get()
+            ->contains(fn ($x) => self::sameText($x->text, $body));
         Message::create(['lead_id' => $lead->id, 'direction' => 'in', 'mailbox' => $box, 'ext_id' => $ext, 'message_id' => $m['messageId'], 'subject' => $m['subject'], 'text' => $body, 'html' => $m['html'], 'at' => now()]);
+        if ($dupOfCold) {
+            $lead->update(['last_message_id' => $m['messageId'] ?: $lead->last_message_id, 'thread_id' => $m['threadId'] ?: $lead->thread_id]);
+            Note::lead($lead->id, 'Yahi jawab cold inbox se bhi aaya tha - dobara kaam nahi');
+            return $lead->fresh();
+        }
 
         $action = 'reply';
         if (preg_match(self::RX['auto'], $fresh) || preg_match('/auto-replied|auto-generated/i', $m['autoSubmitted'])) $action = 'ignore_auto';
@@ -127,6 +179,32 @@ class Manager
         if ($action !== 'ignore_auto') $lead->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']);
         $lead->update($upd);
         return $lead->fresh();
+    }
+
+    public static function sameText(?string $a, ?string $b): bool
+    {
+        $n = fn ($x) => mb_substr(preg_replace('/\s+/', ' ', strtolower(trim(Text::newest((string) $x)))), 0, 300);
+        return $n($a) !== '' && $n($a) === $n($b);
+    }
+
+    /** Naya lead jiski baatcheet pehle se chal rahi thi (jaise PC system ke time ki): purani thread padh lo taaki jawab sandarbh ke saath ho */
+    public function importThread(Lead $lead, string $box, string $threadId, string $skipId): void
+    {
+        try {
+            $n = 0;
+            foreach ($this->mail->thread($box, $threadId) as $t) {
+                if ($t['id'] === $skipId || $n >= 12) continue;
+                if (Message::where('ext_id', "$box:{$t['id']}")->exists()) continue;
+                $out = strtolower($t['from']) === strtolower($box);
+                Message::create(['lead_id' => $lead->id, 'direction' => $out ? 'out' : 'in', 'kind' => $out ? 'manual' : 'reply', 'mailbox' => $box, 'ext_id' => "$box:{$t['id']}",
+                    'message_id' => $t['messageId'], 'subject' => $t['subject'], 'text' => $t['text'], 'html' => $t['html'], 'at' => $t['date'] ?? now()]);
+                Kv::set("seen:$box:{$t['id']}", 1);
+                $n++;
+            }
+            if ($n) Note::lead($lead->id, "Purani baatcheet ke $n email thread se jode (sandarbh ke liye)");
+        } catch (Throwable $e) {
+            Note::lead($lead->id, 'Purani thread nahi padh paya: '.mb_substr($e->getMessage(), 0, 150));
+        }
     }
 
     /** Sent folder: kisi ne mailbox se haath se jawab diya to system dobara nahi bhejega */
@@ -177,10 +255,11 @@ class Manager
         $lead = $lead->fresh();
         $real = $kind === 'audit' && ! $audit ? 'reply' : $kind;
         $w = $this->writer->write($lead, $real, $audit, $extra);
-        $status = ! $w['qa']['ok'] ? 'held' : (($real === 'invoice' || $lead->review_next || ($lead->approve_required && $real !== 'weekly')) ? 'pending' : 'approved');
+        $review = $w['qa']['review'] ?? [];
+        $status = ! $w['qa']['ok'] ? 'held' : (($real === 'invoice' || $lead->review_next || $review || ($lead->approve_required && $real !== 'weekly')) ? 'pending' : 'approved');
         if ($lead->review_next) $lead->update(['review_next' => false]);
         $lead->drafts()->create(['kind' => $real, 'subject' => $w['subject'], 'html' => $w['html'], 'text' => $w['text'], 'status' => $status,
-            'qa_notes' => implode("\n", $w['qa']['problems']), 'technique' => $w['technique'],
+            'qa_notes' => implode("\n", array_merge($w['qa']['problems'], array_map(fn ($x) => "Dekh lo: $x", $review))), 'technique' => $w['technique'],
             'meta' => ['pkg' => ['name' => $w['pkg']['name'], 'price' => $w['pkg']['price']], 'payback' => $w['payback']] + ($extra['meta'] ?? []),
             'send_after' => Clock::humanSendTime($real)]);
         Note::lead($lead->id, "Draft $real likha ($status)");
@@ -240,6 +319,14 @@ class Manager
         $n = 0;
         foreach (Draft::where('status', 'approved')->with('lead')->orderBy('id')->get() as $d) {
             $lead = $d->lead;
+            // Aakhri suraksha: draft approve hone ke baad lead band/unsubscribe/archive ho gayi ya existing client nikli - mat bhejo
+            $closed = in_array($lead->stage, ['Unsubscribed', 'Archived (test)'], true) || ($lead->stage === 'Lost' && $d->kind !== 'close')
+                || ($lead->stage !== 'Won' && self::isExistingClient($lead->email, $lead->website)) || ! filter_var($lead->email, FILTER_VALIDATE_EMAIL) || self::isInternal($lead->email);
+            if ($closed) {
+                $d->update(['status' => 'superseded', 'qa_notes' => trim($d->qa_notes."\nNahi bheja: lead {$lead->stage} / existing client / galat email")]);
+                Note::lead($lead->id, "Draft {$d->kind} nahi bheja (lead {$lead->stage})");
+                continue;
+            }
             if ($d->kind === 'followup' && ! Clock::inFollowupHours()) continue;
             if ($d->send_after && $d->send_after->isFuture()) continue;
             $c = config("sales.consultants.{$lead->owner}");
@@ -260,6 +347,7 @@ class Manager
             $meta = $d->meta ?: [];
             $upd = ['last_out_at' => now(), 'needs_action' => null, 'thread_id' => $r['threadId'] ?: $lead->thread_id, 'last_message_id' => $r['messageId']];
             $st = ! empty($meta['final']) ? null : (self::STAGE_AFTER[$d->kind] ?? null);
+            if ($d->kind === 'close' && $lead->stage === 'Not now') $st = null; // "abhi nahi" wali lead Lost nahi
             if ($st) $upd['stage'] = $st; elseif ($lead->stage === 'New') $upd['stage'] = 'Replied';
             if ($d->kind === 'proposal' && ! empty($meta['pkg'])) { $upd['package'] = $meta['pkg']['name']; $upd['quoted_amount'] = $meta['pkg']['price']; }
             $days = config('sales.followup_days');
@@ -375,6 +463,14 @@ class Manager
 
     // ---------------- 5 minute ka check ----------------
     public function tick(string $why = 'timer'): array
+    {
+        // Ek waqt mein ek hi check (cron + "Check now" saath chale to email dobara na jaye)
+        $lock = \Illuminate\Support\Facades\Cache::lock('sales-tick', 900);
+        if (! $lock->get()) return ['skipped' => 'doosra check chal raha hai'];
+        try { return $this->runTick($why); } finally { $lock->release(); }
+    }
+
+    private function runTick(string $why): array
     {
         $this->switchModeIfNeeded();
         $res = [];

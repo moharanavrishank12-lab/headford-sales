@@ -17,7 +17,7 @@ ok($a && $a->owner === 'vijay', 'lead #7 (odd) Vijay ko');
 ok($b && $b->owner === 'mark', 'lead #8 (even) Mark ko');
 ok($a->messages()->where('kind', 'cold')->exists(), 'cold email baatcheet mein juda');
 ok($a->drafts()->where('kind', 'handoff')->where('status', 'pending')->exists(), 'pehli 5 leads: handoff draft approval ka intezaar');
-ok(TestMail::where('folder', 'sent')->count() === 0, 'approval se pehle kuch nahi gaya');
+ok(TestMail::where('folder', 'sent')->where('to', '!=', 'jiten.headford@gmail.com')->count() === 0, 'approval se pehle lead ko kuch nahi gaya');
 $M->tick('again');
 ok(Lead::count() === 2, 'same events dobara: duplicate lead nahi');
 

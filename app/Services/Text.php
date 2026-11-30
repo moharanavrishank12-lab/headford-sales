@@ -32,6 +32,20 @@ class Text
         return trim(implode("\n", $out));
     }
 
+    /** Dashboard par email dikhane ke liye: sirf saade tags, koi attribute nahi (sirf <a> ka http/https href) - XSS band */
+    public static function safeHtml(?string $html): string
+    {
+        $s = preg_replace('#<(script|style|iframe|object|embed|svg|math)[\s\S]*?</\1>#i', '', (string) $html);
+        $s = strip_tags($s, '<div><p><br><b><strong><i><em><ul><ol><li><a><span><h3><h4><table><tr><td><th><tbody><thead>');
+        $s = preg_replace_callback('#<(/?)([a-z0-9]+)([^>]*)>#i', function ($m) {
+            if ($m[1] === '' && strtolower($m[2]) === 'a' && preg_match('#href\s*=\s*["\']?(https?://[^"\'\s>]+)#i', $m[3], $h)) {
+                return '<a href="'.htmlspecialchars($h[1], ENT_QUOTES).'" rel="noreferrer noopener" target="_blank">';
+            }
+            return '<'.$m[1].strtolower($m[2]).'>';
+        }, $s);
+        return $s;
+    }
+
     public static function esc($s): string { return htmlspecialchars((string) $s, ENT_QUOTES, 'UTF-8'); }
 
     const FREE_MAIL = ['gmail.com', 'googlemail.com', 'yahoo.com', 'hotmail.com', 'outlook.com', 'live.com', 'icloud.com', 'me.com', 'aol.com', 'msn.com', 'proton.me', 'protonmail.com', 'ymail.com', 'gmx.com', 'mail.com', 'headford.local', 'example.com'];

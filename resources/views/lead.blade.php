@@ -18,7 +18,7 @@
 </div>
 @foreach($drafts as $d)<div class="card" id="d{{ $d->id }}"><h2>Draft {{ $d->kind }} · <span class="{{ $d->status === 'held' ? 'bad' : 'warn' }}">{{ $d->status === 'held' ? 'QA ne roka' : ($d->status === 'approved' ? 'approved, jayega '.optional($d->send_after)->diffForHumans() : 'aapke OK ka intezaar') }}</span></h2>
 @if($d->qa_notes)<p class="bad">{!! nl2br(e($d->qa_notes)) !!}</p>@endif<p class="mute">Subject: {{ $d->subject }} · Technique: {{ $d->technique ?: '-' }}</p>
-<div class="preview">{!! strip_tags($d->html, '<div><p><br><b><strong><i><em><ul><ol><li><a><span>') !!}</div>
+<div class="preview">{!! \App\Services\Text::safeHtml($d->html) !!}</div>
 <div class="row" style="margin-top:10px"><form class="inline" method="post" action="/draft/{{ $d->id }}/approve">@csrf<button>Approve</button></form>
 <form class="inline" method="post" action="/draft/{{ $d->id }}/rewrite">@csrf<button class="sec">Dobara likho</button></form>
 <form class="inline" method="post" action="/draft/{{ $d->id }}/reject">@csrf<button class="bad">Mat bhejo</button></form></div>
