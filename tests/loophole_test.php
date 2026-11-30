@@ -212,6 +212,50 @@ ok(App\Services\Auditor::safeUrl('https://8.8.8.8'), 'public address chalta');
 
 echo "20. Health page\n";
 Kv::set('last_tick', now()->subHour()->toIso8601String());
+echo "L1. Refund / chargeback / contract / W-9 = koi auto jawab nahi, aapko high alert\n";
+foreach (['refund@shopz.com' => 'This is not what we paid for, I want a refund or I will file a chargeback.', 'w9@shopz.com' => 'Before we start, can you send your W-9 and a contract for our records?'] as $em => $body) {
+    TestMailPort::inbound('mark.test@headford.local', $em, 'Z', 'Re: store', $body);
+}
+$M->pullInboxes(); $M->writePending();
+foreach (['refund@shopz.com' => 'JHAGDA', 'w9@shopz.com' => 'CONTRACT'] as $em => $tag) {
+    $l = Lead::where('email', $em)->first();
+    ok($l && $l->needs_action === 'owner' && ! $l->drafts()->exists(), "$em: system ne jawab nahi likha (owner)");
+    ok(Alert::where('lead_id', $l->id)->where('level', 'high')->where('text', 'like', "$tag%")->exists(), "$em: high alert '$tag'");
+}
+
+echo "L2. Payment ke baad PM brief (ek hi baar), final invoice ki yaad, upsell, re-engage\n";
+config(['sales.pm_email' => 'pm@headfordinteractive.com']);
+$w = Lead::create(['email' => 'won@lifecycle.com', 'store' => 'Lifecycle Co', 'website' => 'https://lifecycle.com', 'owner' => 'mark', 'stage' => 'Won', 'package' => 'Growth Fix', 'quoted_amount' => 1950, 'paylink_amount' => 975, 'won_at' => now()->subDays(15)]);
+$r = $M->lifecycle();
+ok(TestMail::where('folder', 'sent')->where('to', 'pm@headfordinteractive.com')->where('subject', 'like', '%Lifecycle Co%')->exists(), 'PM ko project brief gaya');
+$brief = TestMail::where('to', 'pm@headfordinteractive.com')->latest('id')->first();
+ok($brief && str_contains($brief->text, 'Growth Fix') && str_contains($brief->text, 'DELIVERABLES'), 'brief mein package + deliverables');
+ok(Alert::where('lead_id', $w->id)->where('text', 'like', 'FINAL INVOICE%')->exists(), '14 din baad final invoice ki yaad (aapko)');
+$M->lifecycle();
+ok(TestMail::where('to', 'pm@headfordinteractive.com')->count() === 1, 'PM brief dobara nahi gaya');
+ok(Alert::where('lead_id', $w->id)->where('text', 'like', 'FINAL INVOICE%')->count() === 1, 'yaad har tick par nahi (7 din mein ek)');
+ok($w->fresh()->needs_action === null, 'final payment se pehle upsell nahi');
+$w->update(['final_paid_at' => now()->subDays(15), 'final_link_id' => 'plink_x']);
+$M->lifecycle(); $M->writePending();
+$up = $w->drafts()->where('kind', 'upsell')->first();
+ok($up !== null, 'launch ke 2 hafte baad Store Care offer ka draft bana');
+$M->lifecycle(); $M->writePending();
+ok($w->drafts()->where('kind', 'upsell')->count() === 1, 'upsell sirf ek baar');
+$qf = Lead::create(['email' => 'qf@lifecycle.com', 'store' => 'QF', 'owner' => 'vijay', 'stage' => 'Won', 'package' => 'Quick Fix', 'quoted_amount' => 490, 'paylink_amount' => 490, 'won_at' => now()->subDays(20)]);
+$M->lifecycle();
+ok(! Alert::where('lead_id', $qf->id)->where('text', 'like', 'FINAL INVOICE%')->exists(), 'Quick Fix (100% paid) par final invoice ki yaad nahi');
+$nn = Lead::create(['email' => 'later@nn.com', 'store' => 'NN', 'website' => 'https://nn.com', 'owner' => 'vijay', 'stage' => 'Not now', 'last_out_at' => now()->subDays(80)]);
+$fresh = Lead::create(['email' => 'recent@nn.com', 'store' => 'NN2', 'owner' => 'vijay', 'stage' => 'Not now', 'last_out_at' => now()->subDays(20)]);
+$M->lifecycle(); $M->writePending();
+ok($nn->drafts()->where('kind', 'reengage')->exists(), '"Abhi nahi" lead ko 75+ din baad naya kaaran');
+ok(! $fresh->drafts()->exists(), '20 din purani "abhi nahi" ko pareshan nahi kiya');
+ok($nn->fresh()->stage === 'Not now', 're-engage se stage nahi badla (jawab aaye tab khulega)');
+$M->lifecycle(); $M->writePending();
+ok($nn->drafts()->where('kind', 'reengage')->count() === 1, 're-engage sirf ek baar');
+
+echo "L3. Proposal mein terms ki line maangi gayi\n";
+ok(str_contains(\App\Services\Writer::TASKS['proposal'], 'replying "approved" means they agree'), 'proposal task mein terms line');
+
 $h = app()->handle(Illuminate\Http\Request::create('/health', 'GET'));
 ok($h->getStatusCode() === 503 && str_contains($h->getContent(), 'cron'), 'check ruka = health 503 (UptimeRobot email karega)');
 Alert::query()->update(['done' => true]); Kv::set('last_tick', now()->toIso8601String()); Kv::set('last_tick_result', json_encode(['inbox' => 2]));

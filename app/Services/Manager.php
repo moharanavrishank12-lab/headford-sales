@@ -23,12 +23,15 @@ class Manager
         'call' => "/\b(call|phone|zoom|google meet|meet|talk|speak)\b.*\?|\b(can we|let'?s|could we) (talk|speak|hop on|jump on|have a call|meet)\b/i",
         'price' => '/\b(price|pricing|cost|quote|proposal|package|deliverables?|how much|budget|estimate)\b/i',
         'audit' => "/\b(audit|what('| i)s wrong|what issues|which errors|what errors|show me|send (it|the report|the audit))\b/i",
+        // Kanooni / paise ke jhagde: system jawab nahi deta, aapko turant
+        'dispute' => '/\b(refund|charge ?back|dispute|lawyer|attorney|legal action|scam|fraud|small claims|bbb complaint|report you)\b/i',
+        'legal' => '/\b(contract|agreement|w-?9|w-?8|nda|non-disclosure|terms (and|&) conditions|tax id|ein|certificate of insurance|vendor form|purchase order)\b/i',
     ];
     const SYSTEM_SENDER = '/^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?|notify|newsletters?)[@+.-]/i';
     // In naamon se insaan bhi likh sakta hai (support@theirstore.com): tabhi chhodo jab mail bulk/automatic ho
     const SOFT_SENDER = '/^(news|alerts?|updates?|marketing|billing|invoices?|receipts?|support|hello|team)[@+.-]/i';
     const SYSTEM_DOMAIN = '/@(.*\.)?(shopify\.com|google\.com|facebookmail\.com|instantly\.ai|stripe\.com|razorpay\.com|paypal\.com|linkedin\.com|mailchimp\.com|klaviyo\.com|amazonses\.com)$/i';
-    const STAGE_AFTER = ['handoff' => null, 'audit' => 'Audit sent', 'reply' => null, 'meet' => null, 'proposal' => 'Proposal sent', 'invoice' => 'Invoice sent', 'close' => 'Lost', 'welcome' => 'Won', 'weekly' => 'Won', 'followup' => null];
+    const STAGE_AFTER = ['upsell' => null, 'reengage' => null, 'handoff' => null, 'audit' => 'Audit sent', 'reply' => null, 'meet' => null, 'proposal' => 'Proposal sent', 'invoice' => 'Invoice sent', 'close' => 'Lost', 'welcome' => 'Won', 'weekly' => 'Won', 'followup' => null];
 
     public function __construct(private MailPort $mail, private Writer $writer, private Auditor $auditor, private Razorpay $rzp, private SenderBridge $bridge) {}
 
@@ -155,6 +158,8 @@ class Manager
         $action = 'reply';
         if (preg_match(self::RX['auto'], $fresh) || self::isAuto($m)) $action = 'ignore_auto';
         elseif (preg_match(self::RX['unsub'], $fresh)) $action = 'unsub';
+        elseif (preg_match(self::RX['dispute'], $fresh)) $action = 'dispute';
+        elseif (preg_match(self::RX['legal'], $fresh)) $action = 'legal';
         elseif (preg_match(self::RX['notInterested'], $fresh)) $action = 'close';
         elseif (preg_match(self::RX['approve'], $fresh) && ! preg_match(self::RX['notYet'], $fresh) && in_array($lead->stage, ['Proposal sent', 'Negotiation', 'Invoice sent'], true)) $action = 'invoice';
         elseif (preg_match(self::RX['call'], $fresh)) $action = 'meet';
@@ -173,6 +178,9 @@ class Manager
         } elseif ($action === 'unsub') {
             $upd += ['stage' => 'Unsubscribed', 'needs_action' => null, 'next_followup_at' => null];
             Note::lead($lead->id, 'Band karne ko kaha. Ab koi email nahi.');
+        } elseif ($action === 'dispute' || $action === 'legal') {
+            $upd += ['needs_action' => 'owner', 'next_followup_at' => null];
+            Note::alert('high', ($action === 'dispute' ? 'JHAGDA / REFUND: ' : 'CONTRACT / KAGAZ: ')."{$lead->label()} ne likha: \"".mb_substr($fresh, 0, 220).'". System ne jawab NAHI diya - yeh aapka faisla hai.', $lead->id);
         } elseif ($lead->stage === 'Won') {
             $upd['needs_action'] = 'owner';
             Note::alert('high', "Client {$lead->label()} ne likha: \"".mb_substr($fresh, 0, 160).'" - khud jawab do ya system ko batao kya likhna hai.', $lead->id);
@@ -190,6 +198,56 @@ class Manager
         if ($action !== 'ignore_auto') $lead->drafts()->whereIn('status', ['pending', 'approved', 'held'])->update(['status' => 'superseded']);
         $lead->update($upd);
         return $lead->fresh();
+    }
+
+    /**
+     * Deal ke baad ka safar (koi deal / paisa / client haath se na jaaye):
+     * 1. Payment aate hi project manager ko poora brief  2. Final 50% invoice ki yaad (aapko)
+     * 3. Launch ke 2 hafte baad Store Care offer (+ referral)  4. "Abhi nahi" leads ko 75 din baad naya kaaran
+     */
+    public function lifecycle(): array
+    {
+        $out = ['pm' => 0, 'final' => 0, 'upsell' => 0, 'reengage' => 0];
+        foreach (Lead::where('stage', 'Won')->get() as $l) {
+            $n = $l->notes ?: [];
+            if (empty($n['pm_brief_at'])) { $this->sendPmBrief($l); $n['pm_brief_at'] = now()->toIso8601String(); $l->update(['notes' => $n]); $out['pm']++; }
+            // Final invoice ki yaad: 14 din baad, phir har 7 din (Quick Fix poora paid hota hai)
+            if ($l->package !== 'Quick Fix' && ! $l->final_link_id && $l->won_at && $l->won_at->lt(now()->subDays(14))
+                && (empty($n['final_reminded_at']) || \Carbon\Carbon::parse($n['final_reminded_at'])->lt(now()->subDays(7)))) {
+                Note::alert('high', "FINAL INVOICE: {$l->label()} ka project ".$l->won_at->diffInDays(now())." din se chal raha hai. Store ready ho to Dashboard > lead > \"Store ready: final 50% invoice\" dabao.", $l->id);
+                $n['final_reminded_at'] = now()->toIso8601String(); $l->update(['notes' => $n]); $out['final']++;
+            }
+            // Launch ke 14 din baad: Store Care offer (ek baar)
+            $launched = $l->final_paid_at ?: ($l->package === 'Quick Fix' ? $l->won_at : null);
+            if ($launched && $launched->lt(now()->subDays(14)) && empty($n['upsell_at']) && ! $l->needs_action && ! $l->drafts()->whereIn('status', ['pending', 'approved', 'held'])->exists()) {
+                $n['upsell_at'] = now()->toIso8601String(); $l->update(['notes' => $n, 'needs_action' => 'upsell']); $out['upsell']++;
+            }
+        }
+        // "Abhi nahi" leads: 75 din baad ek naya, kaam ka kaaran (ek baar)
+        foreach (Lead::where('stage', 'Not now')->whereNotNull('last_out_at')->where('last_out_at', '<', now()->subDays(75))->whereNull('needs_action')->get() as $l) {
+            $n = $l->notes ?: [];
+            if (! empty($n['reengage_at']) || self::isExistingClient($l->email, $l->website)) continue;
+            $n['reengage_at'] = now()->toIso8601String(); $l->update(['notes' => $n, 'needs_action' => 'reengage']); $out['reengage']++;
+        }
+        return $out;
+    }
+
+    /** Project manager ko brief: kya bika, kya dena hai, store ki kamiyan, lead ki baatein */
+    public function sendPmBrief(Lead $l): void
+    {
+        $to = config('sales.pm_email') ?: config('sales.owner_email');
+        $pricing = Brain::pricing();
+        $deliv = preg_match('/\*\*'.preg_quote((string) $l->package, '/').' - .*?(?=\n\*\*|\n## |\z)/s', $pricing, $m) ? $m[0] : '(package: '.$l->package.')';
+        $audit = $l->latestAudit();
+        $find = collect($audit['findings'] ?? [])->take(7)->map(fn ($f) => '- ['.($f['priority'] ?? '').'] '.($f['title'] ?? '').': '.($f['detail'] ?? ''))->implode("\n");
+        $said = $l->messages()->where('direction', 'in')->latest('at')->limit(4)->get()->reverse()->map(fn ($x) => '- '.mb_substr(Text::newest((string) $x->text), 0, 300))->implode("\n");
+        $consultant = config("sales.consultants.{$l->owner}.name");
+        $text = "NAYA PROJECT - payment aa gaya\n\nStore: ".($l->store ?: '-')."\nWebsite: ".($l->website ?: '-')."\nClient email: {$l->email}\nSales: $consultant (".self::mailboxOf($l->owner).")\nPackage: {$l->package} - \${$l->quoted_amount} (paid now: \${$l->paylink_amount})\n\n"
+            ."DELIVERABLES (sirf yahi vaada hua hai):\n$deliv\n\nAUDIT MEIN MILI KAMIYAN:\n".($find ?: '(audit nahi)')."\n\nCLIENT NE KYA KAHA (aakhri baatein):\n".($said ?: '-')
+            ."\n\nAGLE KADAM: welcome email client ko gaya hai (collaborator access, logo, fonts, colors maange). Friday update aap bhejoge. Store ready hone par Sales dashboard se final 50% invoice.\nDashboard: ".rtrim((string) config('app.url'), '/')."/lead/{$l->id}";
+        $this->mail->send(OwnerMail::sender(), ['fromName' => config('sales.alerts_name'), 'to' => $to, 'bcc' => $to === config('sales.owner_email') ? [] : [config('sales.owner_email')],
+            'subject' => "Naya project: ".($l->store ?: $l->email)." - {$l->package}", 'text' => $text, 'html' => '<pre style="font-family:Arial,sans-serif;white-space:pre-wrap">'.e($text).'</pre>']);
+        Note::lead($l->id, "Project manager ko brief bheja ($to)");
     }
 
     public static function sameText(?string $a, ?string $b): bool
@@ -264,7 +322,7 @@ class Manager
 
     public function makeDraft(Lead $lead, string $kind, array $extra = []): string
     {
-        $audit = in_array($kind, ['audit', 'reply', 'proposal', 'followup', 'meet', 'handoff'], true) ? $this->ensureAudit($lead) : null;
+        $audit = in_array($kind, ['audit', 'reply', 'proposal', 'followup', 'meet', 'handoff', 'reengage'], true) ? $this->ensureAudit($lead) : null;
         $lead = $lead->fresh();
         $real = $kind === 'audit' && ! $audit ? 'reply' : $kind;
         $w = $this->writer->write($lead, $real, $audit, $extra);
@@ -313,7 +371,7 @@ class Manager
     public function writePending(): int
     {
         $n = 0;
-        $leads = Lead::whereIn('needs_action', ['reply', 'audit', 'proposal', 'meet', 'close', 'invoice', 'handoff', 'welcome', 'followup'])
+        $leads = Lead::whereIn('needs_action', ['reply', 'audit', 'proposal', 'meet', 'close', 'invoice', 'handoff', 'welcome', 'followup', 'upsell', 'reengage'])
             ->whereDoesntHave('drafts', fn ($q) => $q->whereIn('status', ['pending', 'approved', 'held']))->orderBy('last_in_at')->get();
         foreach ($leads as $lead) {
             if ($lead->stage !== 'Won' && self::isExistingClient($lead->email, $lead->website)) {
@@ -508,7 +566,7 @@ class Manager
         $res = [];
         foreach (['sender' => fn () => $this->bridge->pull(), 'waiting' => fn () => $this->remindWaiting(), 'inbox' => fn () => $this->pullInboxes(), 'sent' => fn () => $this->pullSent(),
             'write' => fn () => $this->writePending(), 'send' => fn () => $this->sendApproved(), 'followups' => fn () => $this->followups(),
-            'payments' => fn () => $this->checkPayments(), 'learn' => fn () => app(Learner::class)->harvest(), 'send2' => fn () => $this->sendApproved(), 'owner' => fn () => app(OwnerMail::class)->run()] as $k => $fn) {
+            'payments' => fn () => $this->checkPayments(), 'learn' => fn () => app(Learner::class)->harvest(), 'lifecycle' => fn () => $this->lifecycle(), 'send2' => fn () => $this->sendApproved(), 'owner' => fn () => app(OwnerMail::class)->run()] as $k => $fn) {
             try { $res[$k] = $fn(); }
             catch (Throwable $e) { $res[$k] = 'ERROR '.$e->getMessage(); Note::alert(in_array($k, ['inbox', 'sender'], true) ? 'high' : 'normal', "Step \"$k\" fail: ".mb_substr($e->getMessage(), 0, 300)); }
         }

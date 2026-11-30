@@ -76,7 +76,7 @@ class Qa
         }
         $kind = $ctx['kind'] ?? 'reply';
         $words = count(preg_split('/\s+/', $text));
-        $max = ['handoff' => 450, 'proposal' => 520, 'audit' => 600, 'invoice' => 220, 'welcome' => 260, 'weekly' => 260, 'close' => 120, 'followup' => 170, 'reply' => 300, 'meet' => 320][$kind] ?? 300;
+        $max = ['handoff' => 450, 'proposal' => 520, 'audit' => 600, 'invoice' => 220, 'welcome' => 260, 'weekly' => 260, 'close' => 120, 'followup' => 170, 'reply' => 300, 'meet' => 320, 'upsell' => 200, 'reengage' => 150][$kind] ?? 300;
         if ($words > $max) $p[] = "Too long: $words words (max $max for $kind)";
         $q = substr_count($text, '?');
         $maxQ = in_array($kind, ['reply', 'audit', 'handoff'], true) ? 3 : 2;

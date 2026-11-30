@@ -118,6 +118,8 @@ return [
     'study_enabled' => (bool) env('SALES_STUDY', true),            // har ghante ek topic internet se padhna
     'max_active_lessons' => 80,
     // Owner ke OK ki jagah AI Approver (Sales Director): pehli leads, invoice, "dekh lo" wale emails khud jaanch kar bhejta hai
+    // Payment aate hi project ka brief kisko jaaye (khaali = owner ko)
+    'pm_email' => env('PM_EMAIL'),
     'ai_approval' => (bool) env('SALES_AI_APPROVAL', true),
     // Kaam dikhane ke liye ye links emails mein ja sakte hain (QA inhe allow karta hai)
     'portfolio_links' => ['https://westernleathergoods.com', 'https://www.westernleathergoods.com', 'https://roccia-roba.com', 'https://www.roccia-roba.com', 'https://shearpolice.com', 'https://www.shearpolice.com',
