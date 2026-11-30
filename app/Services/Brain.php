@@ -40,6 +40,14 @@ class Brain
                 $mem[] = ['who' => $who, 'said' => $r['lead_said'], 'answer' => $ans, 'effect' => $r['effect'] ?? $r['result'] ?? '', 'toks' => array_flip(self::tokens($r['lead_said']))];
             }
         }
+        // Asli live baatcheet se roz judne wale naye cases (seekhne ka system) - purane 768 ke saath
+        try {
+            $label = ['won' => 'won the deal', 'replied_yes' => 'lead said yes (moved forward)', 'replied' => 'lead replied', 'no_reply' => 'went silent', 'lost' => 'lost', 'unsubscribed' => 'lost (unsubscribed)'];
+            foreach (\App\Models\SalesCase::latest('id')->limit(3000)->get() as $c) {
+                $mem[] = ['who' => $c->owner, 'said' => $c->said, 'answer' => $c->answer, 'effect' => ($label[$c->outcome] ?? $c->outcome).($c->owner_edited ? ' (owner-approved wording)' : ''),
+                    'toks' => array_flip(self::tokens($c->said)), 'live' => true];
+            }
+        } catch (\Throwable $e) { /* table abhi nahi bani (pehla deploy) */ }
         $df = [];
         foreach ($mem as $r) foreach ($r['toks'] as $t => $_) $df[$t] = ($df[$t] ?? 0) + 1;
         return self::$c = ['brain' => self::sections(self::read('sales_brain.md')), 'play' => self::sections(self::read('playbook.md')),
@@ -58,6 +66,7 @@ class Brain
             if ($r['who'] === $owner) $s *= 1.15;
             if (preg_match('/moved forward|won|positive/i', $r['effect'])) $s *= 1.3;
             if (preg_match('/lost|silent|stalled/i', $r['effect'])) $s *= 0.8;
+            if (! empty($r['live'])) $s *= 1.2; // hamari apni asli, taaza baatcheet ko thoda zyada wazan
             $sc[] = [$s, $i];
         }
         usort($sc, fn ($a, $c) => $c[0] <=> $a[0]);
@@ -69,6 +78,19 @@ class Brain
             if (count($out) >= $k) break;
         }
         return $out;
+    }
+
+    public static function reset(): void { self::$c = null; }
+
+    /** Aapke OK kiye hue sabak (seekhne ka system) - prompt mein jaate hain, HARD RULES hamesha upar */
+    public static function learned(): string
+    {
+        try {
+            $ls = \App\Models\Lesson::where('status', 'active')->orderBy('topic')->orderBy('id')->limit((int) config('sales.max_active_lessons', 60))->get();
+        } catch (\Throwable $e) { return ''; }
+        if ($ls->isEmpty()) return '';
+        return "LEARNED LESSONS (approved by the owner from our own results and sales study; use the ones that fit this email; HARD RULES win if anything conflicts):\n"
+            .$ls->groupBy('topic')->map(fn ($g, $t) => strtoupper((\App\Models\Lesson::TOPICS[$t] ?? $t)).":\n".$g->map(fn ($l) => '- '.$l->text)->implode("\n"))->implode("\n");
     }
 
     public static function brainFor(string $owner): string

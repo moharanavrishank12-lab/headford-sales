@@ -112,6 +112,10 @@ return [
     ],
     'existing_clients' => ['westernleathergoods', 'aleezaparis', 'janefinds', 'shearpolice', 'rocciaroba', 'rivercroc', 'octavehigher', 'elkgrovenotary'],
 
+    // Seekhne ka system: naye sabak aapke OK ke baad hi (true = apne aap active, khatra: lead galat cheez sikha sakta hai)
+    'auto_approve_lessons' => (bool) env('SALES_AUTO_APPROVE_LESSONS', false),
+    'daily_study' => (bool) env('SALES_DAILY_STUDY', true),      // roz raat ek sales topic internet se padhna
+    'max_active_lessons' => 60,
     'approve_first_n_leads' => (int) env('APPROVE_FIRST_N', 5),
     'followup_days' => [2, 5, 10],
     'send_window_et' => [450, 1230],                          // 7:30 AM - 8:30 PM New York (minutes)

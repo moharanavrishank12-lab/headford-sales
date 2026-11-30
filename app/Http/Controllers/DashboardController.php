@@ -118,7 +118,9 @@ class DashboardController extends Controller
 
     public function edit(Request $r, Draft $draft)
     {
-        $draft->update(['subject' => $r->input('subject'), 'html' => $r->input('html'), 'text' => Text::htmlToText($r->input('html')), 'status' => 'approved', 'qa_notes' => 'owner ne edit kiya']);
+        $meta = $draft->meta ?: [];
+        if (empty($meta['orig_html'])) $meta['orig_html'] = $draft->html; // dimaag aapke badlav se seekhta hai
+        $draft->update(['subject' => $r->input('subject'), 'html' => $r->input('html'), 'text' => Text::htmlToText($r->input('html')), 'status' => 'approved', 'qa_notes' => 'owner ne edit kiya', 'meta' => $meta]);
         return back()->with('msg', 'Edit save + approve');
     }
 
@@ -151,6 +153,31 @@ class DashboardController extends Controller
     public function checkNow(Manager $m) { $m->tick('manual'); return back()->with('msg', 'Check ho gaya'); }
 
     // ---------- Mailboxes ----------
+    // ---------------- Dimaag (seekhne ka system) ----------------
+    public function brain()
+    {
+        $stats = collect(json_decode((string) Kv::get('technique_stats'), true) ?: [])->sortByDesc('used')->values();
+        return view('brain', ['proposed' => \App\Models\Lesson::where('status', 'proposed')->latest('id')->get(),
+            'active' => \App\Models\Lesson::where('status', 'active')->orderBy('topic')->get(),
+            'cases' => \App\Models\SalesCase::count(), 'outcomes' => \App\Models\SalesCase::selectRaw('outcome, count(*) n')->groupBy('outcome')->pluck('n', 'outcome'),
+            'stats' => $stats, 'last' => json_decode((string) Kv::get('learn_last'), true), 'topics' => \App\Models\Lesson::TOPICS]);
+    }
+
+    public function lesson(\App\Models\Lesson $lesson, string $act)
+    {
+        $lesson->update(['status' => ['approve' => 'active', 'reject' => 'rejected', 'retire' => 'retired'][$act], 'decided_at' => now()]);
+        \App\Services\Brain::reset();
+        return back()->with('msg', ['approve' => 'Sabak chalu - agle email se use hoga', 'reject' => 'Sabak hataya', 'retire' => 'Sabak band'][$act]);
+    }
+
+    public function brainAdd(Request $r)
+    {
+        $r->validate(['topic' => 'required|in:'.implode(',', array_keys(\App\Models\Lesson::TOPICS)), 'text' => 'required|min:15|max:600']);
+        \App\Models\Lesson::create(['topic' => $r->input('topic'), 'text' => trim($r->input('text')), 'evidence' => 'Owner ne khud likha', 'source' => 'owner', 'status' => 'active', 'decided_at' => now()]);
+        \App\Services\Brain::reset();
+        return back()->with('msg', 'Aapka sabak chalu');
+    }
+
     public function mailboxes()
     {
         return view('mailboxes', ['sa' => GmailMailPort::serviceAccount()['client_email'] ?? null, 'boxes' => collect(GmailMailPort::allowlist())->map(fn ($b) => ['email' => $b, 'row' => Mailbox::where('email', $b)->first()])]);

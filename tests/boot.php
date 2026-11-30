@@ -18,7 +18,13 @@ function fakeWorld(): void
         $url = $req->url();
         if (str_starts_with($url, 'https://api.anthropic.com/')) {
             if (! empty($GLOBALS['claude_down'])) return Http::response(['error' => ['message' => 'Your credit balance is too low to access the Anthropic API.']], 400);
-            $user = $req['messages'][0]['content']; $GLOBALS['claude_prompts'][] = $user;
+            $user = $req['messages'][0]['content']; $GLOBALS['claude_prompts'][] = $user; $GLOBALS['claude_systems'][] = $req['system'][0]['text'] ?? '';
+            $GLOBALS['claude_tools'][] = $req['tools'] ?? null;
+            if (! empty($req['tools']) && ! empty($GLOBALS['tools_fail'])) return Http::response(['error' => ['message' => 'tools: unknown tool type']], 400);
+            if (str_contains($user, 'Find at most 4 NEW') || str_contains($user, 'Study this sales skill')) {
+                $j = $GLOBALS['fake_lessons'] ?? ['lessons' => []];
+                return Http::response(['content' => [['type' => 'text', 'text' => json_encode($j)]], 'usage' => []]);
+            }
             if (str_contains($user, 'FACTS (JSON)')) {
                 $j = ['store_name' => 'Buffalo Jackson', 'strength' => 'Strong product photos', 'aov_used' => 120, 'findings' => [
                     ['title' => 'Shipping cost hidden until checkout', 'detail' => 'Cart page shows no shipping line', 'shopper_thinks' => 'What will this really cost?', 'priority' => 'critical', 'quick_win' => true],

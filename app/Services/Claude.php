@@ -13,7 +13,7 @@ class Claude
 {
     public function callsToday(): int { return (int) Kv::get('claude_calls_'.now('Asia/Kolkata')->format('Ymd'), 0); }
 
-    public function ask(string $staticSystem, string $user, string $label = 'write', int $maxTokens = 4000): string
+    public function ask(string $staticSystem, string $user, string $label = 'write', int $maxTokens = 4000, array $tools = []): string
     {
         $key = config('sales.claude_key');
         if (! $key) {
@@ -30,7 +30,7 @@ class Claude
             'max_tokens' => $maxTokens,
             'system' => [['type' => 'text', 'text' => $staticSystem, 'cache_control' => ['type' => 'ephemeral']]],
             'messages' => [['role' => 'user', 'content' => $user]],
-        ]);
+        ] + ($tools ? ['tools' => $tools] : []));
         } catch (\Illuminate\Http\Client\ConnectionException $e) { throw new ClaudeDown('Claude tak pahunch nahi: '.$e->getMessage()); }
         if (! $r->successful()) {
             $msg = $r->json('error.message') ?: substr($r->body(), 0, 200);
@@ -45,9 +45,9 @@ class Claude
         return trim(collect($r->json('content') ?? [])->where('type', 'text')->pluck('text')->implode(''));
     }
 
-    public function askJson(string $staticSystem, string $user, string $label = 'write'): array
+    public function askJson(string $staticSystem, string $user, string $label = 'write', array $tools = []): array
     {
-        $raw = $this->ask($staticSystem, $user."\n\nReturn ONLY one JSON object. No markdown fences, no text before or after it.", $label);
+        $raw = $this->ask($staticSystem, $user."\n\nReturn ONLY one JSON object. No markdown fences, no text before or after it.", $label, $tools ? 8000 : 4000, $tools);
         $s = strpos($raw, '{'); $e = strrpos($raw, '}');
         if ($s === false || $e === false) {
             throw new RuntimeException('Claude ne JSON nahi diya: '.substr($raw, 0, 200));

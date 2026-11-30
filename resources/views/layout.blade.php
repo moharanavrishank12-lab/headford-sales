@@ -22,6 +22,6 @@ form.inline{display:inline}textarea,input,select{width:100%;font:inherit;padding
 </style></head><body>
 <header><a href="/"><b>HeadFord Sales Manager</b></a>
 <span class="row"><span class="tag" style="background:{{ config('sales.mode') === 'live' ? '#1D7A4D' : '#9A5B00' }};color:#fff">{{ config('sales.mode') === 'live' ? 'LIVE' : 'TEST MODE - nakli mailbox' }}</span>
-<a href="/mailboxes">Mailboxes</a>@if(config('sales.mode') === 'test')<a href="/test-inbox">Test inbox</a>@endif
+<a href="/brain">Dimaag</a><a href="/mailboxes">Mailboxes</a>@if(config('sales.mode') === 'test')<a href="/test-inbox">Test inbox</a>@endif
 <form class="inline" method="post" action="/check">@csrf<button class="sec">Check now</button></form><a href="/logout">Logout</a></span></header>
 <main>@if(session('msg'))<div class="flash">{{ session('msg') }}</div>@endif @yield('body')</main></body></html>

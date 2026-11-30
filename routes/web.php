@@ -33,6 +33,9 @@ Route::middleware(DashAuth::class)->group(function () {
     Route::post('/draft/{draft}/edit', [D::class, 'edit']);
     Route::post('/alert/{alert}/done', [D::class, 'alertDone']);
     Route::post('/check', [D::class, 'checkNow']);
+    Route::get('/brain', [D::class, 'brain']);
+    Route::post('/brain/add', [D::class, 'brainAdd']);
+    Route::post('/lesson/{lesson}/{act}', [D::class, 'lesson'])->whereIn('act', ['approve', 'reject', 'retire']);
     Route::get('/mailboxes', [D::class, 'mailboxes']);
     Route::get('/oauth/google/start', [OAuthController::class, 'start']);
     Route::get('/oauth/google/callback', [OAuthController::class, 'callback']);

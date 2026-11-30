@@ -38,4 +38,11 @@ ok(hit('GET', '/test-inbox')->getStatusCode() === 200, 'test inbox page');
 $d = $l->drafts()->first();
 if ($d) { hit('POST', "/draft/{$d->id}/approve"); ok($d->fresh()->status === 'approved', 'approve button kaam karta'); }
 ok(! str_contains(hit('GET', '/')->getContent(), 'sk-ant'), 'dashboard par koi key nahi dikhti');
+echo "4. Dimaag page\n";
+$ls = \App\Models\Lesson::create(['topic' => 'closing', 'text' => 'Ask which week they want to start after summarizing the two fixes.', 'source' => 'study', 'status' => 'proposed']);
+ok(hit('GET', '/brain')->getStatusCode() === 200 && str_contains(hit('GET', '/brain')->getContent(), 'which week'), 'Dimaag page khulta, sabak dikhta');
+hit('POST', "/lesson/{$ls->id}/approve");
+ok($ls->fresh()->status === 'active', 'OK button se sabak chalu');
+hit('POST', '/brain/add', ['topic' => 'rapport', 'text' => 'Mention one specific product of theirs by name in the first line.']);
+ok(\App\Models\Lesson::where('source', 'owner')->where('status', 'active')->exists(), 'aapka apna sabak seedha chalu');
 done();
